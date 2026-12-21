@@ -18,14 +18,16 @@ pub use parser::{
     parse_single_source, syn_type_to_typeref,
 };
 pub use rules::{
-    AstRule, CriticalStateInTempStorageRule, InvalidSymbolLiteralRule, InvalidTtlBoundsRule,
-    LargeFixedStructFootprintRule, LoopStorageAccessRule, MissingExtendTtlRule,
-    MissingUpgradeMechanismRule, RedundantHasBeforeGetRule, UnboundedInstanceStorageRule,
-    UnprotectedInitializeRule, UnprotectedWasmUpgradeRule, WeakLedgerRandomnessRule,
+    AstRule, CriticalStateInTempStorageRule, CustomAccountCheckAuthRule,
+    InvalidSymbolLiteralRule, InvalidTtlBoundsRule, LargeFixedStructFootprintRule,
+    LoopStorageAccessRule, MissingExtendTtlRule, MissingUpgradeMechanismRule,
+    RedundantHasBeforeGetRule, UnboundedInstanceStorageRule, UnprotectedInitializeRule,
+    UnprotectedWasmUpgradeRule, WeakLedgerRandomnessRule,
     default_ast_rules,
 };
 pub use rules::{
-    StateMutationAfterExternalCallRule, StorageGetUnwrapRule, UncheckedFinancialArithmeticRule,
+    MissingPrivilegedEventRule, StateMutationAfterExternalCallRule, StorageGetUnwrapRule,
+    UncheckedFinancialArithmeticRule,
 };
 pub use scanner::{AstScanReport, run_rules_on_context, scan_rust_path};
 
@@ -323,6 +325,173 @@ mod tests {
         assert!(
             diags.iter().any(|d| d.rule_id == "ARK-FOOT-001"),
             "Expected ARK-FOOT-001 for >4 KiB fixed struct, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn sep41_event_detection_supports_contractevent_structs_and_legacy_publishes() {
+        use sorark_ir::check_sep41_conformance;
+
+        let src = r#"
+            use soroban_sdk::{contract, contractevent, contractimpl, symbol_short, Env};
+
+            #[contractevent]
+            pub struct Transfer {
+                pub amount: i128,
+            }
+
+            #[contractevent]
+            pub struct Approve {
+                pub amount: i128,
+            }
+
+            #[contract]
+            pub struct LegacyToken;
+
+            #[contractimpl]
+            impl LegacyToken {
+                pub fn burn(env: Env, amount: i128) {
+                    env.events().publish((symbol_short!("burn"), amount), ());
+                }
+            }
+        "#;
+
+        let ctx = parse_single_source("legacy_token", "src/lib.rs", src).unwrap();
+        let event_names: Vec<String> = ctx
+            .module
+            .events
+            .iter()
+            .map(|ev| ev.name.to_lowercase())
+            .collect();
+        assert!(event_names.contains(&"transfer".to_string()));
+        assert!(event_names.contains(&"approve".to_string()));
+        assert!(
+            event_names.contains(&"burn".to_string()),
+            "Legacy events().publish(symbol_short!(\"burn\")) must be detected"
+        );
+
+        let diags = check_sep41_conformance(&ctx.module, &SorarkConfig::default());
+        assert!(
+            !diags.iter().any(|d| d.message.contains("event")),
+            "Expected no missing-event warnings, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn detects_check_auth_without_crypto_verification() {
+        let src = r#"
+            use soroban_sdk::{contract, contractimpl, Env, Val, Vec};
+
+            #[contract]
+            pub struct StubAccount;
+
+            #[contractimpl]
+            impl StubAccount {
+                pub fn __check_auth(
+                    env: Env,
+                    _sig_payload: soroban_sdk::auth::Hash<32>,
+                    _sigs: Val,
+                    _auth_contexts: Vec<soroban_sdk::auth::Context>,
+                ) -> Result<(), ()> {
+                    // No crypto verification — always passes!
+                    Ok(())
+                }
+            }
+        "#;
+        let ctx = parse_single_source("stub_account", "src/lib.rs", src).unwrap();
+        let diags = run_rules_on_context(&ctx, &SorarkConfig::default());
+        assert!(
+            diags.iter().any(|d| d.rule_id == "ARK-AUTH-003"),
+            "Expected ARK-AUTH-003 for __check_auth without crypto, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn flags_check_auth_with_invalid_parameter_arity() {
+        let src = r#"
+            use soroban_sdk::{contract, contractimpl, BytesN, Env, Vec};
+
+            #[contract]
+            pub struct BadArityAccount;
+
+            #[contractimpl]
+            impl BadArityAccount {
+                pub fn __check_auth(env: Env, payload: BytesN<32>) -> Result<(), ()> {
+                    env.crypto().ed25519_verify(&payload, &payload);
+                    Ok(())
+                }
+            }
+        "#;
+        let ctx = parse_single_source("bad_arity", "src/lib.rs", src).unwrap();
+        let diags = run_rules_on_context(&ctx, &SorarkConfig::default());
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.rule_id == "ARK-AUTH-003"
+                    && d.message.contains("non-`Env` parameter")),
+            "Expected an ARK-AUTH-003 arity diagnostic, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn allows_conformant_check_auth_with_direct_ed25519_verify() {
+        let src = r#"
+            use soroban_sdk::{contract, contractimpl, BytesN, Env, Vec};
+
+            #[contract]
+            pub struct StandardAccount;
+
+            #[contractimpl]
+            impl StandardAccount {
+                pub fn __check_auth(
+                    env: Env,
+                    payload: BytesN<32>,
+                    signatures: BytesN<64>,
+                    auth_contexts: Vec<BytesN<32>>,
+                ) -> Result<(), ()> {
+                    env.crypto().ed25519_verify(&payload, &signatures);
+                    Ok(())
+                }
+            }
+        "#;
+        let ctx = parse_single_source("standard_account", "src/lib.rs", src).unwrap();
+        let diags = run_rules_on_context(&ctx, &SorarkConfig::default());
+        assert!(
+            !diags.iter().any(|d| d.rule_id == "ARK-AUTH-003"),
+            "Expected no ARK-AUTH-003 for conformant __check_auth, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn allows_check_auth_with_ed25519_verify_via_helper() {
+        let src = r#"
+            use soroban_sdk::{contract, contractimpl, Env, Val, Vec};
+
+            #[contract]
+            pub struct SecureAccount;
+
+            #[contractimpl]
+            impl SecureAccount {
+                pub fn __check_auth(
+                    env: Env,
+                    sig_payload: soroban_sdk::auth::Hash<32>,
+                    sigs: Val,
+                    _auth_contexts: Vec<soroban_sdk::auth::Context>,
+                ) -> Result<(), ()> {
+                    verify_signatures(&env, sig_payload, sigs);
+                    Ok(())
+                }
+            }
+
+            fn verify_signatures(env: &Env, payload: soroban_sdk::auth::Hash<32>, sigs: Val) {
+                env.crypto().ed25519_verify(&payload, &sigs);
+            }
+        "#;
+        let ctx = parse_single_source("secure_account", "src/lib.rs", src).unwrap();
+        let diags = run_rules_on_context(&ctx, &SorarkConfig::default());
+        assert!(
+            !diags.iter().any(|d| d.rule_id == "ARK-AUTH-003"),
+            "Expected no ARK-AUTH-003 for __check_auth with ed25519_verify helper, got: {diags:#?}"
         );
     }
 

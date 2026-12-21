@@ -42,11 +42,8 @@ impl AstRule for MissingPrivilegedEventRule {
             if !PRIVILEGED_NAMES.iter().any(|p| func.name.contains(p)) {
                 continue;
             }
-            // Only flag direct storage writes. WASM upgrade paths are
-            // already audited by ARK-UPG-001 / ARK-UPG-002.
-            let mutates = func.storage_ops.iter().any(|op| {
-                matches!(op.kind, StorageOpKind::Set | StorageOpKind::Update | StorageOpKind::Remove)
-            });
+            let mutates = func.storage_ops.iter().any(|op| op.kind.is_mutation())
+                || !func.wasm_upgrade_calls.is_empty();
             if !mutates
                 || ctx.function_publishes_event(func)
                 || ctx.is_suppressed(&func.file, func.line, self.id())

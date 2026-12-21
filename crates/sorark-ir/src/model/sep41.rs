@@ -2,7 +2,8 @@
 //!
 //! Verifies that a [`ContractModule`] (loaded from either Rust `.rs` source or a compiled
 //! `.wasm` binary's `contractspecv0` section) implements the standard Stellar SEP-41 token
-//! interface with exact parameter types and return types.
+//! interface with exact parameter types and return types, and emits the required token events
+//! (`transfer`, `approve`, `burn`).
 
 use super::{ContractModule, TypeRef};
 use crate::config::SorarkConfig;
@@ -162,8 +163,63 @@ pub fn check_sep41_conformance(module: &ContractModule, config: &SorarkConfig) -
         }
     }
 
+    // Check required SEP-41 token events (transfer, approve, burn).
+    for event_name in ["transfer", "approve", "burn"] {
+        if !module_emits_event(module, event_name) {
+            out.push(
+                Diagnostic::builder(
+                    "ARK-SEP-041",
+                    "Missing Required SEP-41 Token Event",
+                    RuleCategory::AbiCompatibility,
+                    Severity::Warning,
+                )
+                .confidence(Confidence::High)
+                .message(format!(
+                    "Contract `{}` does not declare or publish the required SEP-41 `{event_name}` event.",
+                    module.name
+                ))
+                .help(format!(
+                    "Add a `#[contractevent]` struct named `{}` (PascalCase) or publish it via `env.events().publish((symbol_short!(\"{event_name}\"), ...), ...)`.",
+                    to_pascal_case(event_name)
+                ))
+                .span(SourceSpan::new(origin_path, 1, 1))
+                .contract_item(event_name)
+                .build(),
+            );
+        }
+    }
+
     config.apply_severity_overrides(&mut out);
     out
+}
+
+/// Returns `true` if the module declares a `#[contractevent]` struct whose name (lowercased,
+/// stripped of non-alphabetic characters) matches `event_name`, or if the event's
+/// `prefix_topics` list contains `event_name`.
+fn module_emits_event(module: &ContractModule, event_name: &str) -> bool {
+    module.events.iter().any(|ev| {
+        let normalized = ev.name.to_lowercase();
+        // Match PascalCase struct names like "TransferEvent", "Transfer", "ApproveEvent"
+        normalized == event_name
+            || normalized == format!("{event_name}event")
+            || ev
+                .prefix_topics
+                .iter()
+                .any(|t| t.to_lowercase() == event_name)
+    })
+}
+
+/// Converts a snake_case event name to PascalCase (e.g. `"transfer"` -> `"Transfer"`).
+fn to_pascal_case(s: &str) -> String {
+    s.split('_')
+        .map(|word| {
+            let mut c = word.chars();
+            match c.next() {
+                None => String::new(),
+                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+            }
+        })
+        .collect()
 }
 
 /// Formats an expected [`Sep41Entrypoint`] as an idiomatic Soroban Rust method signature.
