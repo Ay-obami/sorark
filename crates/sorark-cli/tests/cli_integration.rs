@@ -864,3 +864,42 @@ fn cli_lint_wasm_json_snapshot_for_ark_wasm_001() {
     let expected = include_str!("snapshots/ark-wasm-001.json");
     assert_eq!(actual, expected, "ARK-WASM-001 JSON snapshot changed; update if intended");
 }
+
+#[test]
+fn rules_explain_ark_sep_041_output_matches_implementation() {
+    let out = Command::new(sorark_bin())
+        .args(["rules", "--explain", "ARK-SEP-041"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "rules --explain should exit 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert!(stdout.contains("ARK-SEP-041"), "{stdout}");
+    assert!(stdout.contains("SEP-41"), "{stdout}");
+    // All 10 TokenInterface entrypoints enforced by the checker are listed.
+    for method in [
+        "allowance",
+        "approve",
+        "balance",
+        "transfer",
+        "transfer_from",
+        "burn",
+        "burn_from",
+        "decimals",
+        "name",
+        "symbol",
+    ] {
+        assert!(
+            stdout.contains(method),
+            "explain output must list the `{method}` entrypoint: {stdout}"
+        );
+    }
+    // The warning-level event check and the recommended fix are described.
+    assert!(stdout.contains("#[contractevent]"), "{stdout}");
+    assert!(stdout.contains("TokenInterface"), "{stdout}");
+    // Examples come from the catalog: a mistyped `balance` and a conformant one.
+    assert!(stdout.contains("Vulnerable Example:"), "{stdout}");
+    assert!(stdout.contains("Remediated Example:"), "{stdout}");
+    assert!(stdout.contains("-> u64"), "{stdout}");
+    assert!(stdout.contains("-> i128"), "{stdout}");
+}

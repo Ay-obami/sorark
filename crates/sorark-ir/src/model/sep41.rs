@@ -240,3 +240,70 @@ fn format_sep41_signature(ep: &Sep41Entrypoint) -> String {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic::find_rule_descriptor;
+    use crate::model::SourceOrigin;
+
+    #[test]
+    fn catalog_description_matches_the_checked_entrypoints_and_events() {
+        // `sorark rules --explain ARK-SEP-041` prints this catalog entry, so it
+        // must list exactly what the checker enforces.
+        let rule = find_rule_descriptor("ARK-SEP-041").expect("ARK-SEP-041 is in the catalog");
+        let entrypoints = required_sep41_entrypoints();
+        assert_eq!(entrypoints.len(), 10);
+        assert!(rule.description.contains("10 required"));
+        for ep in &entrypoints {
+            assert!(
+                rule.description.contains(ep.name),
+                "catalog description does not mention `{}`: {}",
+                ep.name,
+                rule.description
+            );
+        }
+        for event in ["transfer", "approve", "burn"] {
+            assert!(
+                rule.description.contains(event),
+                "catalog description does not mention the `{event}` event"
+            );
+        }
+        assert_eq!(rule.default_severity, Severity::Error);
+    }
+
+    #[test]
+    fn catalog_examples_agree_with_the_required_balance_signature() {
+        let rule = find_rule_descriptor("ARK-SEP-041").expect("ARK-SEP-041 is in the catalog");
+        let balance = required_sep41_entrypoints()
+            .into_iter()
+            .find(|ep| ep.name == "balance")
+            .expect("balance is required");
+        assert!(balance.return_type == TypeRef::I128);
+        assert!(rule.bad_example.contains("-> u64"));
+        assert!(rule.good_example.contains("-> i128"));
+    }
+
+    #[test]
+    fn entrypoint_findings_are_errors_and_event_findings_are_warnings() {
+        // An empty module is missing all 10 entrypoints and all 3 events.
+        let module = ContractModule::new(
+            "empty",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        let errors = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        let warnings = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .count();
+        assert_eq!(errors, 10);
+        assert_eq!(warnings, 3);
+        assert_eq!(diags.len(), 13);
+    }
+}
