@@ -81,7 +81,8 @@ pub enum Commands {
         #[arg(long)]
         sep40: bool,
 
-        /// Emit a unified diff patch suggesting `extend_ttl` insertions for `ARK-STOR-002` findings.
+        /// Emit unified diff patches suggesting remediations for supported findings:
+        /// `ARK-STOR-002` (`extend_ttl` insertion) and `ARK-UPG-001` (`require_auth` guard scaffold).
         #[arg(long)]
         suggest_patch: bool,
 

@@ -270,6 +270,34 @@ fn cli_supports_min_severity_filter_github_format_and_rule_explain() {
         patch_stdout.contains("+++ b/") && patch_stdout.contains("+env.storage()."),
         "Expected unified diff patch in stdout, got: {patch_stdout}"
     );
+
+    // 7. `sorark lint --suggest-patch` on a file with ARK-UPG-001 emits a require_auth guard patch
+    let tmp_upg = tempfile::tempdir().unwrap();
+    let upg_src = tmp_upg.path().join("lib.rs");
+    std::fs::write(
+        &upg_src,
+        r#"
+use soroban_sdk::{contract, contractimpl, Env, BytesN};
+#[contract]
+pub struct UpgContract;
+#[contractimpl]
+impl UpgContract {
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let upg_patch_out = Command::new(sorark_bin())
+        .args(["lint", tmp_upg.path().to_str().unwrap(), "--suggest-patch"])
+        .output()
+        .unwrap();
+    let upg_patch_stdout = String::from_utf8_lossy(&upg_patch_out.stdout);
+    assert!(
+        upg_patch_stdout.contains("require_auth"),
+        "Expected require_auth guard in ARK-UPG-001 patch, got: {upg_patch_stdout}"
+    );
 }
 
 #[test]
