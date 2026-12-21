@@ -19,7 +19,7 @@ pub struct RuleDescriptor {
 /// Complete catalog of built-in SORARK rules across AST, WASM, SEP-41, and Upgrade Diff engines.
 #[must_use]
 pub fn builtin_rule_catalog() -> Vec<RuleDescriptor> {
-    let mut rules = Vec::with_capacity(20);
+    let mut rules = Vec::with_capacity(31);
     rules.extend(ast_rule_descriptors());
     rules.extend(wasm_rule_descriptors());
     rules.extend(diff_rule_descriptors());
@@ -34,8 +34,8 @@ pub fn find_rule_descriptor(rule_id: &str) -> Option<RuleDescriptor> {
         .find(|r| r.id.eq_ignore_ascii_case(rule_id.trim()))
 }
 
-/// Descriptors for the 13 Pass-2 Rust AST static analysis rules (`ARK-STOR-*`, `ARK-UPG-*`, `ARK-FOOT-*`, `ARK-CRYPTO-*`, `ARK-EVT-*`).
-fn ast_rule_descriptors() -> [RuleDescriptor; 13] {
+/// Descriptors for the Pass-2 Rust AST static analysis rules (`ARK-STOR-*`, `ARK-UPG-*`, `ARK-FOOT-*`, `ARK-INIT-001`, `ARK-AUTH-003`, `ARK-CRYPTO-*`, `ARK-EVT-*`).
+fn ast_rule_descriptors() -> [RuleDescriptor; 14] {
     [
         RuleDescriptor {
             id: "ARK-STOR-001",
@@ -248,6 +248,24 @@ pub enum DataKey {
     env.events().publish((symbol_short!("admin"),), new_admin);
 }"#,
         },
+        RuleDescriptor {
+            id: "ARK-AUTH-003",
+            title: "Unsafe or Non-Conformant Soroban Custom Account __check_auth",
+            category: RuleCategory::UpgradeAuth,
+            default_severity: Severity::Error,
+            description: "Detects Soroban Custom Account contracts defining `__check_auth` that omit cryptographic signature verification (ed25519_verify, secp256r1_verify, secp256k1_recover, bls12_381). An implementation that returns Ok(()) unconditionally allows any caller to impersonate the account.",
+            remediation: "Call at least one Soroban cryptographic primitive—env.crypto().ed25519_verify(...), env.crypto().secp256r1_verify(...), or bls12_381 functions—before returning from __check_auth.",
+            bad_example: r#"fn __check_auth(env: Env, _sig_payload: Hash<32>, _sigs: Val, _auth_contexts: Vec<Context>) -> Result<(), AccError> {
+    // Missing cryptographic verification! Any caller can impersonate this account.
+    Ok(())
+}"#,
+            good_example: r#"fn __check_auth(env: Env, sig_payload: Hash<32>, sigs: Vec<Signature>, _auth_contexts: Vec<Context>) -> Result<(), AccError> {
+    for sig in sigs.iter() {
+        env.crypto().ed25519_verify(&sig.public_key, &sig_payload.into(), &sig.signature);
+    }
+    Ok(())
+}"#,
+        },
     ]
 }
 
@@ -299,11 +317,11 @@ let buf = Bytes::new(&env);"#,
         },
         RuleDescriptor {
             id: "ARK-SEP-041",
-            title: "Missing or Non-Conformant SEP-41 Token Interface Entrypoint",
+            title: "Missing or Non-Conformant SEP-41 Token Interface Entrypoint or Event",
             category: RuleCategory::AbiCompatibility,
             default_severity: Severity::Error,
-            description: "Verifies whether a Soroban token contract (.rs or .wasm) implements all 10 required Stellar SEP-41 TokenInterface methods (allowance, approve, balance, transfer, transfer_from, burn, burn_from, decimals, name, symbol) with exact parameter and return types.",
-            remediation: "Implement `soroban_sdk::token::TokenInterface` on your `#[contractimpl]` struct so all 10 SEP-41 signatures match the standard.",
+            description: "Verifies whether a Soroban token contract (.rs or .wasm) implements all 10 required Stellar SEP-41 TokenInterface methods (allowance, approve, balance, transfer, transfer_from, burn, burn_from, decimals, name, symbol) with exact parameter and return types, and warns when the standard SEP-41 token events (transfer, approve, burn) are neither declared as #[contractevent] structs nor published via env.events().publish(...).",
+            remediation: "Implement `soroban_sdk::token::TokenInterface` on your `#[contractimpl]` struct so all 10 SEP-41 signatures match the standard, and declare `#[contractevent]` structs (or publish `transfer`, `approve`, and `burn` events) so wallets and indexers can track balances and allowances.",
             bad_example: r#"// Non-conformant SEP-41 balance signature (returns u64 instead of i128)
 pub fn balance(env: Env, id: Address) -> u64"#,
             good_example: r#"pub fn balance(env: Env, id: Address) -> i128 {
@@ -333,7 +351,7 @@ pub fn balance(env: Env, id: Address) -> u64"#,
     ]
 }
 
-/// Descriptors for the upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
+/// Descriptors for the 11 upgrade storage-layout, constructor, event, cross-call ordering, panic-site, arithmetic, and auth-regression compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`, `ARK-XCALL-*`, `ARK-PANIC-*`, `ARK-ARITH-*`).
 fn diff_rule_descriptors() -> [RuleDescriptor; 11] {
     [
         RuleDescriptor {

@@ -3,6 +3,7 @@
 mod cli;
 mod commands;
 mod format;
+mod rpc;
 
 use clap::Parser;
 use cli::Cli;

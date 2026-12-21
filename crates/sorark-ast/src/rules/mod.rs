@@ -11,7 +11,11 @@
 //! - [`UnprotectedWasmUpgradeRule`] (`ARK-UPG-001`)
 //! - [`MissingUpgradeMechanismRule`] (`ARK-UPG-002`)
 //! - [`UnprotectedInitializeRule`] (`ARK-INIT-001`)
+//! - [`CustomAccountCheckAuthRule`] (`ARK-AUTH-003`)
+//! - [`WeakLedgerRandomnessRule`] (`ARK-CRYPTO-001`)
+//! - [`MissingPrivilegedEventRule`] (`ARK-EVT-001`)
 
+mod custom_account_auth;
 mod invalid_ttl_bounds;
 mod loop_storage;
 mod missing_privileged_event;
@@ -29,6 +33,7 @@ mod unprotected_upgrade;
 mod unchecked_arithmetic;
 mod weak_randomness;
 
+pub use custom_account_auth::CustomAccountCheckAuthRule;
 pub use invalid_ttl_bounds::InvalidTtlBoundsRule;
 pub use loop_storage::LoopStorageAccessRule;
 pub use missing_privileged_event::MissingPrivilegedEventRule;
@@ -81,6 +86,7 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(MissingUpgradeMechanismRule),
         Box::new(LargeFixedStructFootprintRule),
         Box::new(UnprotectedInitializeRule),
+        Box::new(CustomAccountCheckAuthRule),
         Box::new(WeakLedgerRandomnessRule),
     ]
 }
