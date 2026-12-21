@@ -22,6 +22,9 @@ pub(crate) fn evaluate_wasm_diagnostics(
     if config.is_rule_enabled("ARK-WASM-003") {
         check_wasm_float_instructions(path_label, metrics, &mut out);
     }
+    if config.is_rule_enabled("ARK-WASM-005") {
+        check_host_import_budget(path_label, metrics, config, &mut out);
+    }
     if config.is_rule_enabled("ARK-WASM-004") && !metrics.panic_string_matches.is_empty() {
         out.push(
             Diagnostic::builder(
@@ -223,6 +226,57 @@ fn check_required_custom_sections(
             .help(
                 "Compile the contract using `soroban-sdk` on target `wasm32-unknown-unknown` or `wasm32v1-none`.",
             )
+            .span(SourceSpan::new(path_label, 1, 1))
+            .build(),
+        );
+    }
+}
+
+/// Checks `ARK-WASM-005`: host-function import count exceeds the configured budget.
+///
+/// Soroban contracts that import an unusually large number of host functions may rely on
+/// undocumented or deprecated host APIs, increase their metered resource footprint, and
+/// become harder to audit. The default budget (`wasm_max_host_imports = 128`) matches
+/// typical Soroban SDK-generated binaries; significantly higher counts indicate either
+/// generated glue code that should be stripped or a non-standard SDK dependency.
+fn check_host_import_budget(
+    path_label: &str,
+    metrics: &WasmMetrics,
+    config: &SorarkConfig,
+    out: &mut Vec<Diagnostic>,
+) {
+    let count = metrics.import_count;
+    let budget = config.wasm_max_host_imports;
+    if count > budget {
+        // Collect a compact list of the first few imported names for context.
+        let sample: Vec<&str> = metrics
+            .host_import_names
+            .iter()
+            .take(5)
+            .map(String::as_str)
+            .collect();
+        let sample_str = if sample.is_empty() {
+            String::new()
+        } else {
+            format!(" (first {}: {})", sample.len(), sample.join(", "))
+        };
+
+        out.push(
+            Diagnostic::builder(
+                "ARK-WASM-005",
+                "Host-Function Import Budget Exceeded",
+                RuleCategory::ResourceBudget,
+                Severity::Warning,
+            )
+            .confidence(Confidence::High)
+            .message(format!(
+                "WASM `{path_label}` imports {count} host functions, exceeding the configured budget of {budget}{sample_str}."
+            ))
+            .help(format!(
+                "Review host-function imports and remove unused SDK features. \
+                 Adjust `wasm_max_host_imports` in `sorark.toml` if the higher count is intentional \
+                 (current budget: {budget})."
+            ))
             .span(SourceSpan::new(path_label, 1, 1))
             .build(),
         );

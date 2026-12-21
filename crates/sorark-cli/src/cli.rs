@@ -96,6 +96,18 @@ pub enum Commands {
         #[arg(long)]
         old: Option<PathBuf>,
 
+        /// Stellar StrKey contract ID (`C...`) to fetch the baseline from the live network.
+        #[arg(long, value_name = "CONTRACT_ID")]
+        old_contract: Option<String>,
+
+        /// Network to use when fetching a live contract with `--old-contract`.
+        #[arg(long, value_name = "NETWORK", default_value = "testnet")]
+        network: String,
+
+        /// Override the Soroban RPC URL (takes precedence over `--network`).
+        #[arg(long, value_name = "URL")]
+        rpc_url: Option<String>,
+
         /// Path to the candidate (`v2`) contract (Rust directory, `.rs` file, or `.wasm` binary).
         #[arg(long)]
         new: Option<PathBuf>,

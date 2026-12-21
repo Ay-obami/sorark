@@ -7,6 +7,7 @@
 pub mod config;
 pub mod diagnostic;
 pub mod model;
+pub mod quick_fix;
 
 pub use config::{
     ConfigError, DEFAULT_WASM_WARN_BYTES, MAINNET_LEDGER_ENTRY_MAX_BYTES, MAINNET_MAX_ENTRY_TTL,
@@ -120,7 +121,7 @@ mod tests {
             Severity::Error
         );
         assert!(find_rule_descriptor("ARK-STOR-005").is_some());
-        assert_eq!(builtin_rule_catalog().len(), 20);
+        assert_eq!(builtin_rule_catalog().len(), 31);
     }
 
     #[test]
@@ -189,6 +190,77 @@ mod tests {
             d.message
                 .contains("does not match the SEP-41 specification")
         }));
+    }
+
+    #[test]
+    fn sep41_event_checker_flags_missing_token_events() {
+        use crate::model::FunctionSpec;
+
+        // Module with all 10 SEP-41 methods but NO events.
+        let mut module = ContractModule::new(
+            "token_no_events",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        // Add minimal correct SEP-41 functions so only event diagnostics fire.
+        for name in &["allowance","approve","balance","transfer","transfer_from","burn","burn_from","decimals","name","symbol"] {
+            module.functions.push(FunctionSpec {
+                name: name.to_string(),
+                params: vec![],
+                return_type: TypeRef::Void,
+                file: None,
+                line: None,
+                requires_auth: None,
+            });
+        }
+
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        let event_diags: Vec<_> = diags.iter().filter(|d| d.message.contains("event")).collect();
+        assert_eq!(event_diags.len(), 3, "Expected 3 missing-event warnings, got: {diags:#?}");
+        assert!(event_diags.iter().any(|d| d.message.contains("transfer")));
+        assert!(event_diags.iter().any(|d| d.message.contains("approve")));
+        assert!(event_diags.iter().any(|d| d.message.contains("burn")));
+    }
+
+    #[test]
+    fn sep41_event_checker_passes_when_events_declared() {
+        use crate::model::{EventParamSpec, EventSpec, FunctionSpec};
+
+        let mut module = ContractModule::new(
+            "good_token",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        for name in &["allowance","approve","balance","transfer","transfer_from","burn","burn_from","decimals","name","symbol"] {
+            module.functions.push(FunctionSpec {
+                name: name.to_string(),
+                params: vec![],
+                return_type: TypeRef::Void,
+                file: None,
+                line: None,
+                requires_auth: None,
+            });
+        }
+        // Add the three required events via contractevent structs.
+        for event_name in &["Transfer", "Approve", "Burn"] {
+            module.events.push(EventSpec {
+                name: event_name.to_string(),
+                prefix_topics: vec![event_name.to_lowercase()],
+                params: vec![EventParamSpec {
+                    name: "amount".to_string(),
+                    ty: TypeRef::I128,
+                    is_topic: false,
+                }],
+                file: None,
+                line: None,
+            });
+        }
+
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        let event_diags: Vec<_> = diags.iter().filter(|d| d.message.contains("event")).collect();
+        assert!(event_diags.is_empty(), "Expected no event warnings, got: {event_diags:#?}");
     }
 
     #[test]
