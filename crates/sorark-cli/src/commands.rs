@@ -6,7 +6,7 @@ use crate::format::{
     render_wasm_inspection,
 };
 use anyhow::{Context, Result, bail};
-use sorark_ast::scan_rust_path;
+use sorark_ast::{scan_rust_path, AstEngineError};
 use sorark_diff::compare_contract_modules;
 use sorark_ir::{
     ContractModule, Diagnostic, Severity, SorarkConfig, builtin_rule_catalog,
@@ -132,8 +132,11 @@ fn run_lint(
         let report = inspect_wasm_file(opts.path, &effective_config)?;
         (report.module, report.diagnostics)
     } else {
-        let report = scan_rust_path(opts.path, &effective_config)?;
-        (report.context.module, report.diagnostics)
+        match scan_rust_path(opts.path, &effective_config) {
+            Ok(report) => (report.context.module, report.diagnostics),
+            Err(AstEngineError::NoRustFiles { .. }) => return Ok(ExitCode::SUCCESS),
+            Err(e) => return Err(e.into()),
+        }
     };
 
     if opts.verify_sep41 {
