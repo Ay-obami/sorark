@@ -2,6 +2,7 @@
 //! `#[contracttype]` definitions (`ARK-FOOT-001`).
 
 use super::{ContractModule, TypeRef};
+
 use std::collections::HashSet;
 
 /// XDR 4-byte alignment helper (`((len + 3) / 4) * 4`).
