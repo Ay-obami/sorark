@@ -333,8 +333,8 @@ pub fn balance(env: Env, id: Address) -> u64"#,
     ]
 }
 
-/// Descriptors for the 7 upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
-fn diff_rule_descriptors() -> [RuleDescriptor; 8] {
+/// Descriptors for the upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`) plus the cross-call, panic, and arithmetic rules.
+fn diff_rule_descriptors() -> [RuleDescriptor; 11] {
     [
         RuleDescriptor {
             id: "ARK-DIFF-001",

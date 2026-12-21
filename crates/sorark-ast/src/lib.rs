@@ -96,6 +96,7 @@ mod tests {
 
                 pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
                     assert_admin(&env);
+                    env.events().publish((soroban_sdk::symbol_short!("upgrade"),), new_wasm_hash.clone());
                     env.deployer().update_current_contract_wasm(new_wasm_hash);
                 }
             }
@@ -257,6 +258,7 @@ mod tests {
 
                 pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
                     crate::auth::require_admin(&env);
+                    env.events().publish((soroban_sdk::symbol_short!("upgrade"),), new_wasm_hash.clone());
                     env.deployer().update_current_contract_wasm(new_wasm_hash);
                 }
             }
