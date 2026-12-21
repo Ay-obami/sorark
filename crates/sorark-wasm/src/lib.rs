@@ -223,4 +223,59 @@ mod tests {
         assert_eq!(report.metrics.float_instruction_count, 0);
         assert!(!report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-003"));
     }
+
+    fn wasm_with_n_imports(n: usize) -> Vec<u8> {
+        let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        // Type section: 1 type, func () -> void
+        wasm.extend_from_slice(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00]);
+        // Import section: n imports from "env"
+        let mut import_body: Vec<u8> = Vec::new();
+        import_body.push(n as u8);
+        for i in 0..n {
+            let name = format!("f{}", i);
+            let name_bytes = name.as_bytes();
+            import_body.push(0x03); // "env" length
+            import_body.extend_from_slice(b"env");
+            import_body.push(name_bytes.len() as u8);
+            import_body.extend_from_slice(name_bytes);
+            import_body.push(0x00); // func kind
+            import_body.push(0x00); // type index 0
+        }
+        wasm.push(0x02); // import section id
+        wasm.push(import_body.len() as u8);
+        wasm.extend_from_slice(&import_body);
+        wasm
+    }
+
+    #[test]
+    fn ark_wasm_005_fires_when_imports_exceed_budget() {
+        let wasm = wasm_with_n_imports(3);
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_max_host_imports = 2;
+        let report = inspect_wasm_bytes("budget_mod", "budget.wasm", &wasm, &cfg).unwrap();
+        assert_eq!(report.metrics.import_count, 3);
+        assert!(report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-005"),
+            "expected ARK-WASM-005 when import_count(3) > budget(2)");
+    }
+
+    #[test]
+    fn ark_wasm_005_silent_when_imports_within_budget() {
+        let wasm = wasm_with_n_imports(2);
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_max_host_imports = 2;
+        let report = inspect_wasm_bytes("budget_mod", "budget.wasm", &wasm, &cfg).unwrap();
+        assert!(!report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-005"),
+            "expected no ARK-WASM-005 when import_count(2) <= budget(2)");
+    }
+
+    #[test]
+    fn ark_wasm_005_suppressed_via_disabled_rules() {
+        let wasm = wasm_with_n_imports(5);
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_max_host_imports = 1;
+        cfg.disabled_rules.push("ARK-WASM-005".to_string());
+        let report = inspect_wasm_bytes("budget_mod", "budget.wasm", &wasm, &cfg).unwrap();
+        assert!(!report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-005"),
+            "expected ARK-WASM-005 to be suppressed via disabled_rules");
+    }
 }

@@ -45,6 +45,9 @@ pub struct SafeVaultV1;
 #[contractimpl]
 impl SafeVaultV1 {
     pub fn initialize(env: Env, admin: Address) {
+        if env.storage().instance().has(&DataKey::Admin) {
+            panic!("already initialized");
+        }
         admin.require_auth();
         if env.storage().instance().has(&DataKey::Admin) {
             panic!("contract already initialized");

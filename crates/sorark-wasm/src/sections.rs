@@ -87,18 +87,24 @@ fn record_data_section(
     Ok(())
 }
 
-/// Counts host imports declared in the WebAssembly Import section.
+/// Counts host imports declared in the WebAssembly Import section and records their names.
 fn record_imports(
     path_label: &str,
     reader: ImportSectionReader<'_>,
     metrics: &mut WasmMetrics,
 ) -> Result<(), WasmEngineError> {
     for import in reader {
-        let _ = import.map_err(|err| WasmEngineError::WasmParse {
+        let import = import.map_err(|err| WasmEngineError::WasmParse {
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
         metrics.import_count += 1;
+        let label = match &import {
+            wasmparser::Imports::Single(_, imp) => format!("{}::{}", imp.module, imp.name),
+            wasmparser::Imports::Compact1 { module, .. } => format!("{}::?", module),
+            wasmparser::Imports::Compact2 { module, .. } => format!("{}::?", module),
+        };
+        metrics.host_import_names.push(label);
     }
     Ok(())
 }
