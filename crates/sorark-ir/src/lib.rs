@@ -7,6 +7,7 @@
 pub mod config;
 pub mod diagnostic;
 pub mod model;
+pub mod quick_fix;
 
 pub use config::{
     ConfigError, DEFAULT_WASM_WARN_BYTES, MAINNET_LEDGER_ENTRY_MAX_BYTES, MAINNET_MAX_ENTRY_TTL,
