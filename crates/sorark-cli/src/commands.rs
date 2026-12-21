@@ -174,7 +174,7 @@ fn run_lint(
     print!("{rendered}");
 
     if opts.suggest_patch {
-        let patch = generate_suggested_ttl_patches(&diagnostics);
+        let patch = generate_suggested_patches(&diagnostics);
         if !patch.is_empty() {
             print!("\n{patch}");
         }
@@ -321,29 +321,45 @@ fn load_contract_module_from_git_rev(
     Ok(report.context.module)
 }
 
-/// Generates unified diff auto-remediation suggestions for `ARK-STOR-002` (missing `extend_ttl`) findings.
-fn generate_suggested_ttl_patches(diagnostics: &[Diagnostic]) -> String {
+/// Generates unified diff auto-remediation suggestions for supported rule findings.
+///
+/// Currently covers:
+/// - `ARK-STOR-002`: missing `extend_ttl` — inserts the appropriate `extend_ttl` call.
+/// - `ARK-UPG-001`: unprotected `update_current_contract_wasm` — prepends an `admin.require_auth()` guard scaffold.
+fn generate_suggested_patches(diagnostics: &[Diagnostic]) -> String {
     let mut out = String::new();
     for d in diagnostics {
-        if d.rule_id != "ARK-STOR-002" {
-            continue;
+        match d.rule_id.as_str() {
+            "ARK-STOR-002" => {
+                let Some(span) = &d.span else { continue };
+                let snippet = span.snippet.as_deref().unwrap_or("");
+                let suggested_call = if snippet.contains(".instance()") {
+                    "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
+                } else {
+                    let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
+                    format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
+                };
+                let _ = writeln!(out, "--- a/{}", span.file);
+                let _ = writeln!(out, "+++ b/{}", span.file);
+                let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
+                let _ = writeln!(out, " {snippet}");
+                let _ = writeln!(out, "+{suggested_call}");
+            }
+            "ARK-UPG-001" => {
+                let Some(span) = &d.span else { continue };
+                let snippet = span.snippet.as_deref().unwrap_or("");
+                // Scaffold: load admin from storage and require_auth before the upgrade call.
+                let guard = "\
+let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();\n\
++admin.require_auth();";
+                let _ = writeln!(out, "--- a/{}", span.file);
+                let _ = writeln!(out, "+++ b/{}", span.file);
+                let _ = writeln!(out, "@@ -{},1 +{},3 @@", span.line, span.line);
+                let _ = writeln!(out, "+{guard}");
+                let _ = writeln!(out, " {snippet}");
+            }
+            _ => {}
         }
-        let Some(span) = &d.span else {
-            continue;
-        };
-        let snippet = span.snippet.as_deref().unwrap_or("");
-        let suggested_call = if snippet.contains(".instance()") {
-            "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
-        } else {
-            let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
-            format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
-        };
-
-        let _ = writeln!(out, "--- a/{}", span.file);
-        let _ = writeln!(out, "+++ b/{}", span.file);
-        let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
-        let _ = writeln!(out, " {snippet}");
-        let _ = writeln!(out, "+{suggested_call}");
     }
     out
 }
