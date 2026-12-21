@@ -76,6 +76,51 @@ fn cli_diff_catches_storage_and_abi_breakages_between_v1_and_v2_examples() {
     assert!(stdout.contains("ARK-DIFF-004"), "stdout: {stdout}");
 }
 
+// Issue #213: snapshot of the JSON diagnostic produced by ARK-DIFF-004
+#[test]
+fn cli_diff_json_snapshot_for_ark_diff_004() {
+    let root = workspace_root();
+    let output = Command::new(sorark_bin())
+        .current_dir(&root)
+        .args([
+            "diff",
+            "--old",
+            "examples/upgrade-v1",
+            "--new",
+            "examples/upgrade-v2-broken",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "stdout: {stdout}");
+
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], "1.0.0");
+    assert_eq!(report["tool"], "sorark");
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
+
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    let diff_004: Vec<&serde_json::Value> = diagnostics
+        .iter()
+        .filter(|d| d["rule_id"] == "ARK-DIFF-004")
+        .collect();
+    assert_eq!(
+        diff_004.len(),
+        2,
+        "expected two ARK-DIFF-004 diagnostics, got: {diff_004:#?}"
+    );
+
+    let actual = serde_json::to_string_pretty(&diff_004).unwrap() + "\n";
+    let expected = include_str!("snapshots/ark-diff-004.json");
+    assert_eq!(
+        actual, expected,
+        "ARK-DIFF-004 JSON diagnostic output changed; update the snapshot if the change is intended"
+    );
+}
+
 #[test]
 fn cli_sarif_and_wasm_binary_diff_work_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();

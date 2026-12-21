@@ -99,7 +99,7 @@ fn collect_rust_files(
     }
 
     rs_files.sort();
-    if rs_files.is_empty() {
+    if rs_files.is_empty() && exclude_patterns.is_empty() {
         return Err(AstEngineError::NoRustFiles {
             path: root.display().to_string(),
         });

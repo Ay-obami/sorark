@@ -77,3 +77,58 @@ impl DiffRule for ProtocolVersionDiffRule {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ProtocolVersionDiffRule;
+    use crate::rule::DiffRule;
+    use sorark_ir::{ContractModule, SorarkConfig, SourceOrigin};
+
+    fn wasm_module(name: &str, protocol: u32) -> ContractModule {
+        ContractModule::new(
+            name,
+            SourceOrigin::WasmBinary {
+                path: format!("{name}.wasm"),
+                byte_size: 256,
+                protocol_version: Some(protocol),
+                pre_release_version: None,
+                rs_soroban_env_version: None,
+                rustc_version: None,
+            },
+        )
+    }
+
+    #[test]
+    fn triggers_on_protocol_downgrade() {
+        let v1 = wasm_module("contract_v1", 21);
+        let v2 = wasm_module("contract_v2", 20); // downgrade
+
+        let diags = ProtocolVersionDiffRule.check_diff(&v1, &v2, &SorarkConfig::default());
+        assert!(
+            diags.iter().any(|d| d.rule_id == "ARK-DIFF-005"),
+            "expected ARK-DIFF-005 for protocol downgrade, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn passes_when_protocol_matches() {
+        let v1 = wasm_module("contract_v1", 21);
+        let v2 = wasm_module("contract_v2", 21);
+
+        let diags = ProtocolVersionDiffRule.check_diff(&v1, &v2, &SorarkConfig::default());
+        assert!(
+            diags.is_empty(),
+            "expected no diagnostics when protocol version is unchanged, got: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn passes_for_rust_source_inputs() {
+        // ARK-DIFF-005 only applies to WASM binaries; Rust source modules produce no diagnostic.
+        let v1 = ContractModule::new("v1", SourceOrigin::RustSource { path: "v1/lib.rs".to_string() });
+        let v2 = ContractModule::new("v2", SourceOrigin::RustSource { path: "v2/lib.rs".to_string() });
+
+        let diags = ProtocolVersionDiffRule.check_diff(&v1, &v2, &SorarkConfig::default());
+        assert!(diags.is_empty(), "expected no diagnostics for Rust source inputs, got: {diags:#?}");
+    }
+}
