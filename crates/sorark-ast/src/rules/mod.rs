@@ -27,6 +27,7 @@ mod symbol_length;
 mod temp_critical_state;
 mod external_call_order;
 mod storage_unwrap;
+mod unchecked_arithmetic;
 mod unbounded_instance;
 mod unchecked_arithmetic;
 mod unprotected_init;
