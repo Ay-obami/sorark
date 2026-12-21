@@ -239,7 +239,7 @@ fn extract_wasm_hash_from_instance_entry(entry_xdr: &str) -> Result<[u8; 32]> {
                 ..
             }),
             ..
-        }) => bail!("Contract `{}` is a wrapped Stellar asset, not a WASM contract."),
+        }) => bail!("Contract is a wrapped Stellar asset, not a WASM contract."),
         _ => bail!("Instance ledger entry does not carry a contract executable."),
     }
 }
@@ -250,7 +250,7 @@ fn extract_wasm_bytes_from_code_entry(entry_xdr: &str) -> Result<Vec<u8>> {
     let entry = LedgerEntry::from_xdr(&bytes, Limits::none())
         .context("Failed to XDR-decode the contract code LedgerEntry")?;
     match entry.data {
-        LedgerEntryData::ContractCode(code) => Ok(code.code.0),
+        LedgerEntryData::ContractCode(code) => Ok(code.code.to_vec()),
         _ => bail!("Ledger entry is not a ContractCode entry."),
     }
 }

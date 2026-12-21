@@ -278,4 +278,80 @@ mod tests {
         assert!(!report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-005"),
             "expected ARK-WASM-005 to be suppressed via disabled_rules");
     }
+
+    fn wasm_minimal_no_specs() -> Vec<u8> {
+        vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+    }
+
+    fn wasm_with_only_envmeta(protocol: u32) -> Vec<u8> {
+        use stellar_xdr::{Limits, ScEnvMetaEntry, ScEnvMetaEntryInterfaceVersion, WriteXdr};
+        let mut wasm = wasm_minimal_no_specs();
+        let env_entry = ScEnvMetaEntry::ScEnvMetaKindInterfaceVersion(
+            ScEnvMetaEntryInterfaceVersion { protocol, pre_release: 0 },
+        );
+        let env_xdr = env_entry.to_xdr(Limits::none()).unwrap();
+        // custom section
+        let name = b"contractenvmetav0";
+        let mut section_body = Vec::new();
+        section_body.push(name.len() as u8);
+        section_body.extend_from_slice(name);
+        section_body.extend_from_slice(&env_xdr);
+        wasm.push(0x00);
+        wasm.push(section_body.len() as u8);
+        wasm.extend_from_slice(&section_body);
+        wasm
+    }
+
+    #[test]
+    fn ark_wasm_001_reports_missing_sep48_sections_and_size_thresholds() {
+        let wasm = wasm_minimal_no_specs();
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_warn_bytes = 1;
+        cfg.wasm_max_bytes = 2;
+        let report = inspect_wasm_bytes("tiny", "tiny.wasm", &wasm, &cfg).unwrap();
+
+        let msgs: Vec<_> = report.diagnostics.iter().filter(|d| d.rule_id == "ARK-WASM-001").collect();
+        assert!(msgs.iter().any(|d| d.severity == sorark_ir::Severity::Error && d.title.contains("Exceeds")));
+        assert!(msgs.iter().any(|d| d.title.contains("contractspecv0")));
+        assert!(msgs.iter().any(|d| d.title.contains("contractenvmetav0")));
+        // location should be present
+        assert!(msgs.iter().all(|d| d.span.as_ref().is_some_and(|s| s.file == "tiny.wasm" && s.line == 1 && s.column == 1)));
+
+        // warn branch (between warn and max)
+        let mut cfg2 = SorarkConfig::default();
+        cfg2.wasm_warn_bytes = 1;
+        cfg2.wasm_max_bytes = 10_000;
+        let report2 = inspect_wasm_bytes("tiny", "tiny.wasm", &wasm_minimal_no_specs(), &cfg2).unwrap();
+        let warns: Vec<_> = report2.diagnostics.iter().filter(|d| d.rule_id == "ARK-WASM-001" && d.title.contains("Approaching")).collect();
+        assert_eq!(warns.len(), 1);
+        assert_eq!(warns[0].severity, sorark_ir::Severity::Warning);
+    }
+
+    #[test]
+    fn ark_wasm_001_respects_disabled_rules_and_severity_override() {
+        let wasm = wasm_minimal_no_specs();
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_warn_bytes = 1;
+        cfg.wasm_max_bytes = 2;
+        cfg.disabled_rules.push("ARK-WASM-001".to_string());
+        let report = inspect_wasm_bytes("tiny", "tiny.wasm", &wasm, &cfg).unwrap();
+        assert!(report.diagnostics.iter().all(|d| d.rule_id != "ARK-WASM-001"));
+
+        // severity override on missing-section warning (use a wasm that is small enough to avoid size but missing sections)
+        let wasm2 = wasm_with_only_envmeta(22);
+        let mut cfg2 = SorarkConfig::default();
+        cfg2.wasm_max_bytes = 10_000;
+        cfg2.wasm_warn_bytes = 10_000;
+        cfg2.rules.insert(
+            "ARK-WASM-001".to_string(),
+            sorark_ir::RuleOverride { severity: Some(sorark_ir::Severity::Error), enabled: None },
+        );
+        let report2 = inspect_wasm_bytes("onlyenv", "onlyenv.wasm", &wasm2, &cfg2).unwrap();
+        let msgs: Vec<_> = report2.diagnostics.iter().filter(|d| d.rule_id == "ARK-WASM-001").collect();
+        assert!(!msgs.is_empty());
+        assert!(msgs.iter().all(|d| d.severity == sorark_ir::Severity::Error));
+        // contractspecv0 missing should be reported, envmeta present so no envmeta diagnostic
+        assert!(msgs.iter().any(|d| d.title.contains("contractspecv0")));
+        assert!(!msgs.iter().any(|d| d.title.contains("contractenvmetav0")));
+    }
 }

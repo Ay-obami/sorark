@@ -703,3 +703,164 @@ fn rules_explain_ark_diff_006_output_is_accurate() {
         "explain output must include the DepositEvent example from the catalog: {stdout}"
     );
 }
+
+
+fn minimal_wasm_no_sections() -> Vec<u8> {
+    // valid wasm header only; missing contractspecv0/contractenvmetav0 and tiny
+    vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+}
+
+#[test]
+fn cli_rules_explain_ark_wasm_001_matches_implementation() {
+    let out = Command::new(sorark_bin())
+        .args(["rules", "--explain", "ARK-WASM-001"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // must match catalog/implementation facts
+    assert!(stdout.contains("ARK-WASM-001"), "{stdout}");
+    assert!(stdout.contains("WASM Binary Ledger Size Budget & SEP-0048 Metadata Check"), "{stdout}");
+    assert!(stdout.contains("64 KiB"), "{stdout}");
+    assert!(stdout.contains("48 KiB"), "{stdout}");
+    assert!(stdout.contains("contractspecv0"), "{stdout}");
+    assert!(stdout.contains("contractenvmetav0"), "{stdout}");
+    assert!(stdout.contains("opt-level = \"z\""), "{stdout}");
+    assert!(stdout.contains("lto = true"), "{stdout}");
+    assert!(stdout.contains("strip = \"symbols\""), "{stdout}");
+    // remediation aligned with budget.rs help
+    assert!(stdout.contains("stellar contract build"), "{stdout}");
+}
+
+#[test]
+fn cli_lint_wasm_sarif_reports_ark_wasm_001() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wasm_path = tmp.path().join("tiny.wasm");
+    std::fs::write(&wasm_path, minimal_wasm_no_sections()).unwrap();
+
+    // config to force size error deterministically
+    let cfg_path = tmp.path().join("sorark.toml");
+    std::fs::write(&cfg_path, "wasm_max_bytes = 1\nwasm_warn_bytes = 0\n").unwrap();
+
+    let out = Command::new(sorark_bin())
+        .args([
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "lint",
+            wasm_path.to_str().unwrap(),
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let sarif: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(sarif["version"], "2.1.0");
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let wasm001: Vec<_> = results.iter().filter(|r| r["ruleId"] == "ARK-WASM-001").collect();
+    assert!(!wasm001.is_empty(), "results: {results:?}");
+    // level/message/location present
+    let first = &wasm001[0];
+    assert!(first["level"].is_string());
+    assert!(first["message"]["text"].as_str().unwrap().contains("Remediation:"));
+    let loc = &first["locations"][0]["physicalLocation"];
+    assert!(loc["artifactLocation"]["uri"].as_str().unwrap().ends_with("tiny.wasm"));
+    assert_eq!(loc["region"]["startLine"], 1);
+    assert_eq!(loc["region"]["startColumn"], 1);
+    // rule descriptor present in driver
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"].as_array().unwrap();
+    assert!(rules.iter().any(|r| r["id"] == "ARK-WASM-001"));
+}
+
+#[test]
+fn cli_lint_wasm_respects_disabled_rules_and_severity_override_for_ark_wasm_001() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wasm_path = tmp.path().join("tiny.wasm");
+    std::fs::write(&wasm_path, minimal_wasm_no_sections()).unwrap();
+
+    // disabled
+    let cfg_disabled = tmp.path().join("disabled.toml");
+    std::fs::write(
+        &cfg_disabled,
+        "wasm_max_bytes = 1\nwasm_warn_bytes = 0\ndisabled_rules = [\"ARK-WASM-001\"]\n",
+    )
+    .unwrap();
+    let out = Command::new(sorark_bin())
+        .args(["--config", cfg_disabled.to_str().unwrap(), "lint", wasm_path.to_str().unwrap(), "--format", "json"])
+        .output()
+        .unwrap();
+    // no ARK-WASM-001 diagnostics => success (no other rules fire on this wasm)
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let diags = json["diagnostics"].as_array().unwrap();
+    assert!(diags.iter().all(|d| d["rule_id"] != "ARK-WASM-001"), "diags: {diags:?}");
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+
+    // severity override: missing sections become errors (size under thresholds)
+    let cfg_override = tmp.path().join("override.toml");
+    std::fs::write(
+        &cfg_override,
+        "wasm_max_bytes = 100000\nwasm_warn_bytes = 100000\n[rules.ARK-WASM-001]\nseverity = \"error\"\n",
+    )
+    .unwrap();
+    let out2 = Command::new(sorark_bin())
+        .args(["--config", cfg_override.to_str().unwrap(), "lint", wasm_path.to_str().unwrap(), "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(out2.status.code(), Some(1));
+    let json2: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
+    let diags2: Vec<_> = json2["diagnostics"].as_array().unwrap().iter().filter(|d| d["rule_id"] == "ARK-WASM-001").collect();
+    assert!(!diags2.is_empty());
+    assert!(diags2.iter().all(|d| d["severity"] == "error"), "diags2: {diags2:?}");
+}
+
+#[test]
+fn cli_lint_wasm_json_snapshot_for_ark_wasm_001() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wasm_path = tmp.path().join("tiny.wasm");
+    std::fs::write(&wasm_path, minimal_wasm_no_sections()).unwrap();
+    let cfg_path = tmp.path().join("sorark.toml");
+    std::fs::write(&cfg_path, "wasm_max_bytes = 1\nwasm_warn_bytes = 0\n").unwrap();
+
+    let out = Command::new(sorark_bin())
+        .args([
+            "--config", cfg_path.to_str().unwrap(),
+            "lint", wasm_path.to_str().unwrap(),
+            "--format", "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["schema_version"], "1.0.0");
+    assert_eq!(report["tool"], "sorark");
+
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    let mut wasm001: Vec<serde_json::Value> = diagnostics
+        .iter()
+        .filter(|d| d["rule_id"] == "ARK-WASM-001")
+        .cloned()
+        .collect();
+    // normalize path to basename for stable snapshot
+    for d in &mut wasm001 {
+        let file = d.get("span").and_then(|s| s.get("file")).and_then(|v| v.as_str()).map(|s| s.to_string());
+        if let Some(file) = file {
+            let base = std::path::Path::new(&file).file_name().unwrap().to_str().unwrap().to_string();
+            if let Some(span) = d.get_mut("span") {
+                span["file"] = serde_json::Value::String(base.clone());
+            }
+            if let Some(msg) = d.get("message").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                d["message"] = serde_json::Value::String(msg.replace(&file, &base));
+            }
+        }
+    }
+    // stable order by title then message
+    wasm001.sort_by(|a,b| {
+        let ka = (a["title"].as_str().unwrap_or(""), a["message"].as_str().unwrap_or(""));
+        let kb = (b["title"].as_str().unwrap_or(""), b["message"].as_str().unwrap_or(""));
+        ka.cmp(&kb)
+    });
+
+    let actual = serde_json::to_string_pretty(&wasm001).unwrap() + "\n";
+    let expected = include_str!("snapshots/ark-wasm-001.json");
+    assert_eq!(actual, expected, "ARK-WASM-001 JSON snapshot changed; update if intended");
+}
