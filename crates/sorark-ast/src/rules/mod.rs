@@ -26,6 +26,7 @@ mod storage_unwrap;
 mod unbounded_instance;
 mod unprotected_init;
 mod unprotected_upgrade;
+mod unchecked_arithmetic;
 mod weak_randomness;
 
 pub use invalid_ttl_bounds::InvalidTtlBoundsRule;
@@ -42,6 +43,7 @@ pub use storage_unwrap::StorageGetUnwrapRule;
 pub use unbounded_instance::UnboundedInstanceStorageRule;
 pub use unprotected_init::UnprotectedInitializeRule;
 pub use unprotected_upgrade::UnprotectedWasmUpgradeRule;
+pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use weak_randomness::WeakLedgerRandomnessRule;
 
 use crate::parser::AstAnalysisContext;
@@ -81,5 +83,6 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(UnprotectedInitializeRule),
         Box::new(WeakLedgerRandomnessRule),
         Box::new(MissingPrivilegedEventRule),
+        Box::new(UncheckedFinancialArithmeticRule),
     ]
 }
