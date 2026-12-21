@@ -34,6 +34,10 @@ sorark/
     ├── vulnerable-vault/ # #![no_std] Soroban contract exhibiting storage/TTL/auth bugs
     ├── upgrade-v1/       # Production-safe Soroban baseline vault contract
     └── upgrade-v2-broken/# Mutated v2 upgrade candidate with breaking storage/ABI changes
+      /** Persists a drawdown pause. Must reject when it was not stored: the policy treats that as fatal. */
+  pause(drawdown: DrawdownEvaluation): Promise<void>;
+  /** Writes an operator-facing warning. Independent of recordDecision. */
+  warn(action: string, data: Record<string, unknown>): Promise<void>;
 ```
 
 ### 2.1 `sorark-ir` (Normalized Contract Representation)
