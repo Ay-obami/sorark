@@ -42,8 +42,7 @@ impl AstRule for MissingPrivilegedEventRule {
             if !PRIVILEGED_NAMES.iter().any(|p| func.name.contains(p)) {
                 continue;
             }
-            let mutates = func.storage_ops.iter().any(|op| op.kind == StorageOpKind::Write)
-                || !func.wasm_upgrade_calls.is_empty();
+            let mutates = func.storage_ops.iter().any(|op| matches!(op.kind, StorageOpKind::Set | StorageOpKind::Update));
             if !mutates
                 || ctx.function_publishes_event(func)
                 || ctx.is_suppressed(&func.file, func.line, self.id())

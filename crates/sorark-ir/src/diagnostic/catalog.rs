@@ -252,7 +252,7 @@ pub enum DataKey {
 }
 
 /// Descriptors for compiled WebAssembly binary resource and SEP-0048/SEP-0041 checks (`ARK-WASM-*`, `ARK-SEP-*`).
-fn wasm_rule_descriptors() -> [RuleDescriptor; 6] {
+fn wasm_rule_descriptors() -> [RuleDescriptor; 7] {
     [
         RuleDescriptor {
             id: "ARK-WASM-001",
@@ -321,6 +321,16 @@ pub fn balance(env: Env, id: Address) -> u64"#,
             good_example: "strip = \"symbols\"",
         },
         RuleDescriptor {
+            id: "ARK-WASM-005",
+            title: "Host-Function Import Budget Exceeded",
+            category: RuleCategory::ResourceBudget,
+            default_severity: Severity::Warning,
+            description: "Flags compiled Soroban WASM binaries that import more host functions than the configured budget (default: 128). An unusually high import count can indicate undocumented host API usage, excessive SDK dependencies, or generated glue code that should be stripped.",
+            remediation: "Review host-function imports and remove unused soroban-sdk feature flags. Adjust `wasm_max_host_imports` in `sorark.toml` if the higher count is intentional.",
+            bad_example: "# Cargo.toml with every soroban-sdk feature enabled pulls in 150+ host imports\nsoroban-sdk = { version = \"*\", features = [\"testutils\", \"alloc\"] }",
+            good_example: "# Use only the features your contract needs\nsoroban-sdk = { version = \"*\" }",
+        },
+        RuleDescriptor {
             id: "ARK-SEP-040",
             title: "Missing or Non-Conformant SEP-40 Price Feed Entrypoint",
             category: RuleCategory::AbiCompatibility,
@@ -334,7 +344,7 @@ pub fn balance(env: Env, id: Address) -> u64"#,
 }
 
 /// Descriptors for the 7 upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
-fn diff_rule_descriptors() -> [RuleDescriptor; 8] {
+fn diff_rule_descriptors() -> [RuleDescriptor; 11] {
     [
         RuleDescriptor {
             id: "ARK-DIFF-001",
