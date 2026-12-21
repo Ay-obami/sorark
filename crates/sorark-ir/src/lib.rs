@@ -21,7 +21,8 @@ pub use model::{
     ContractModule, EnumSpec, EnumVariantSpec, ErrorEnumSpec, EventParamSpec, EventSpec,
     FootprintEstimator, FunctionParamSpec, FunctionSpec, SourceOrigin, StorageTier,
     StructFieldSpec, StructSpec, TupleStructSpec, TypeRef, UnionCaseSpec, UnionSpec,
-    check_sep40_conformance, check_sep41_conformance, estimate_sc_symbol_xdr_bytes,
+    check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
+    estimate_sc_symbol_xdr_bytes,
 };
 
 #[cfg(test)]
