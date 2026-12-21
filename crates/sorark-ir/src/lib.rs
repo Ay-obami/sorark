@@ -20,7 +20,8 @@ pub use model::{
     ContractModule, EnumSpec, EnumVariantSpec, ErrorEnumSpec, EventParamSpec, EventSpec,
     FootprintEstimator, FunctionParamSpec, FunctionSpec, SourceOrigin, StorageTier,
     StructFieldSpec, StructSpec, TupleStructSpec, TypeRef, UnionCaseSpec, UnionSpec,
-    check_sep40_conformance, check_sep41_conformance, estimate_sc_symbol_xdr_bytes,
+    check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
+    estimate_sc_symbol_xdr_bytes,
 };
 
 #[cfg(test)]
@@ -188,6 +189,37 @@ mod tests {
         assert!(diags.iter().any(|d| {
             d.message
                 .contains("does not match the SEP-41 specification")
+        }));
+    }
+
+    #[test]
+    fn sep050_conformance_checker_flags_missing_and_mistyped_nft_methods() {
+        let mut module = ContractModule::new(
+            "partial_nft",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        // `balance_of` returning `I128` instead of required `U64`
+        module.functions.push(FunctionSpec {
+            name: "balance_of".to_string(),
+            params: vec![FunctionParamSpec {
+                name: "owner".to_string(),
+                ty: TypeRef::Address,
+            }],
+            return_type: TypeRef::I128,
+            file: Some("src/lib.rs".to_string()),
+            line: Some(10),
+            requires_auth: None,
+        });
+
+        let diags = check_sep050_conformance(&module, &SorarkConfig::default());
+        // 10 missing + 1 mistyped = 11 diagnostics
+        assert_eq!(diags.len(), 11);
+        assert!(diags.iter().all(|d| d.rule_id == "ARK-SEP-050"));
+        assert!(diags.iter().any(|d| {
+            d.message
+                .contains("does not match the SEP-50 specification")
         }));
     }
 

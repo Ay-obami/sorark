@@ -252,7 +252,7 @@ pub enum DataKey {
 }
 
 /// Descriptors for compiled WebAssembly binary resource and SEP-0048/SEP-0041 checks (`ARK-WASM-*`, `ARK-SEP-*`).
-fn wasm_rule_descriptors() -> [RuleDescriptor; 6] {
+fn wasm_rule_descriptors() -> [RuleDescriptor; 7] {
     [
         RuleDescriptor {
             id: "ARK-WASM-001",
@@ -330,11 +330,21 @@ pub fn balance(env: Env, id: Address) -> u64"#,
             bad_example: "pub fn price(env: Env, asset: Asset) -> i128",
             good_example: "pub fn price(env: Env, asset: Asset) -> (i128, u64)",
         },
+        RuleDescriptor {
+            id: "ARK-SEP-050",
+            title: "Missing or Non-Conformant SEP-50 NFT Interface Entrypoint",
+            category: RuleCategory::AbiCompatibility,
+            default_severity: Severity::Error,
+            description: "Verifies whether a Soroban NFT contract (.rs or .wasm) implements all 11 required Stellar SEP-50 NftInterface methods (name, symbol, total_supply, token_uri, balance_of, owner_of, approve, get_approved, set_approval_for_all, is_approved_for_all, transfer_from) with exact parameter and return types.",
+            remediation: "Implement the SEP-50 NftInterface on your `#[contractimpl]` struct so all 11 SEP-50 signatures match the standard.",
+            bad_example: "pub fn balance_of(env: Env, owner: Address) -> i128  // wrong: should return u64",
+            good_example: "pub fn balance_of(env: Env, owner: Address) -> u64 { ... }",
+        },
     ]
 }
 
 /// Descriptors for the 7 upgrade storage-layout, constructor, event, and ABI compatibility rules (`ARK-DIFF-*`, `ARK-UPG-003`).
-fn diff_rule_descriptors() -> [RuleDescriptor; 8] {
+fn diff_rule_descriptors() -> [RuleDescriptor; 11] {
     [
         RuleDescriptor {
             id: "ARK-DIFF-001",

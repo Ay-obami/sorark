@@ -80,6 +80,9 @@ pub enum Commands {
         /// Verify the Stellar SEP-0040 Price Feed Oracle interface.
         #[arg(long)]
         sep40: bool,
+        /// Also verify that the contract implements the standard Stellar SEP-50 NFT Interface (`ARK-SEP-050`).
+        #[arg(long)]
+        sep050: bool,
 
         /// Emit a unified diff patch suggesting `extend_ttl` insertions for `ARK-STOR-002` findings.
         #[arg(long)]
