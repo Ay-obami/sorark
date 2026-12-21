@@ -264,6 +264,153 @@ mod tests {
         assert!(event_diags.is_empty(), "Expected no event warnings, got: {event_diags:#?}");
     }
 
+    // ---------------------------------------------------------------------
+    // ARK-SEP-041 false-positive regression tests: safe inputs that resemble
+    // violations and must not be reported.
+    // ---------------------------------------------------------------------
+
+    fn sep41_function(name: &str, params: &[(&str, TypeRef)], ret: TypeRef) -> FunctionSpec {
+        FunctionSpec {
+            name: name.to_string(),
+            params: params
+                .iter()
+                .map(|(param_name, ty)| FunctionParamSpec {
+                    name: (*param_name).to_string(),
+                    ty: ty.clone(),
+                })
+                .collect(),
+            return_type: ret,
+            file: Some("src/lib.rs".to_string()),
+            line: Some(1),
+            requires_auth: None,
+        }
+    }
+
+    /// The 10 SEP-41 entrypoints with the exact required types. `n` supplies the
+    /// parameter names by position, so tests can vary names without changing types.
+    fn conformant_sep41_functions(n: [&str; 4]) -> Vec<FunctionSpec> {
+        use TypeRef::{Address, I128, String as Str, U32, Void};
+        vec![
+            sep41_function("allowance", &[(n[0], Address), (n[1], Address)], I128),
+            sep41_function(
+                "approve",
+                &[(n[0], Address), (n[1], Address), (n[2], I128), (n[3], U32)],
+                Void,
+            ),
+            sep41_function("balance", &[(n[0], Address)], I128),
+            sep41_function(
+                "transfer",
+                &[(n[0], Address), (n[1], Address), (n[2], I128)],
+                Void,
+            ),
+            sep41_function(
+                "transfer_from",
+                &[
+                    (n[0], Address),
+                    (n[1], Address),
+                    (n[2], Address),
+                    (n[3], I128),
+                ],
+                Void,
+            ),
+            sep41_function("burn", &[(n[0], Address), (n[1], I128)], Void),
+            sep41_function(
+                "burn_from",
+                &[(n[0], Address), (n[1], Address), (n[2], I128)],
+                Void,
+            ),
+            sep41_function("decimals", &[], U32),
+            sep41_function("name", &[], Str),
+            sep41_function("symbol", &[], Str),
+        ]
+    }
+
+    fn sep41_event(name: &str, prefix_topics: &[&str]) -> EventSpec {
+        EventSpec {
+            name: name.to_string(),
+            prefix_topics: prefix_topics.iter().map(|t| (*t).to_string()).collect(),
+            params: vec![],
+            file: None,
+            line: None,
+        }
+    }
+
+    fn sep41_module(functions: Vec<FunctionSpec>, events: Vec<EventSpec>) -> ContractModule {
+        let mut module = ContractModule::new(
+            "safe_token",
+            SourceOrigin::RustSource {
+                path: "src/lib.rs".to_string(),
+            },
+        );
+        module.functions = functions;
+        module.events = events;
+        module
+    }
+
+    #[test]
+    fn sep41_fully_conformant_token_produces_no_diagnostics() {
+        let module = sep41_module(
+            conformant_sep41_functions(["from", "to", "amount", "expiration_ledger"]),
+            vec![
+                sep41_event("Transfer", &["transfer"]),
+                sep41_event("Approve", &["approve"]),
+                sep41_event("Burn", &["burn"]),
+            ],
+        );
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:#?}");
+    }
+
+    #[test]
+    fn sep41_ignores_parameter_names_and_extra_entrypoints() {
+        // Only types are compared, so renamed parameters are safe. Extra functions
+        // with look-alike names (`mint`, `balance_of`, `burn_all`, ...) are not
+        // SEP-41 entrypoints and must not be treated as mismatches.
+        let mut functions = conformant_sep41_functions(["owner", "recipient", "value", "deadline"]);
+        functions.push(sep41_function(
+            "mint",
+            &[("to", TypeRef::Address), ("amount", TypeRef::I128)],
+            TypeRef::Void,
+        ));
+        functions.push(sep41_function(
+            "balance_of",
+            &[("id", TypeRef::Address)],
+            TypeRef::U64,
+        ));
+        functions.push(sep41_function(
+            "burn_all",
+            &[("from", TypeRef::Address)],
+            TypeRef::Void,
+        ));
+        functions.push(sep41_function("total_supply", &[], TypeRef::I128));
+        let module = sep41_module(
+            functions,
+            vec![
+                sep41_event("Transfer", &["transfer"]),
+                sep41_event("Approve", &["approve"]),
+                sep41_event("Burn", &["burn"]),
+            ],
+        );
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:#?}");
+    }
+
+    #[test]
+    fn sep41_accepts_event_name_and_topic_variants() {
+        // `TransferEvent` / `ApproveEvent` match by struct name, and `BURN` as a
+        // prefix topic matches case-insensitively even with an unrelated struct name.
+        let module = sep41_module(
+            conformant_sep41_functions(["from", "to", "amount", "expiration_ledger"]),
+            vec![
+                sep41_event("TransferEvent", &[]),
+                sep41_event("ApproveEvent", &[]),
+                sep41_event("Destroyed", &["BURN"]),
+            ],
+        );
+        let diags = check_sep41_conformance(&module, &SorarkConfig::default());
+        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:#?}");
+    }
+
     #[test]
     fn diagnostic_builder_constructs_complete_finding() {
         let diag = Diagnostic::builder(
