@@ -76,6 +76,51 @@ fn cli_diff_catches_storage_and_abi_breakages_between_v1_and_v2_examples() {
     assert!(stdout.contains("ARK-DIFF-004"), "stdout: {stdout}");
 }
 
+// Issue #213: snapshot of the JSON diagnostic produced by ARK-DIFF-004
+#[test]
+fn cli_diff_json_snapshot_for_ark_diff_004() {
+    let root = workspace_root();
+    let output = Command::new(sorark_bin())
+        .current_dir(&root)
+        .args([
+            "diff",
+            "--old",
+            "examples/upgrade-v1",
+            "--new",
+            "examples/upgrade-v2-broken",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "stdout: {stdout}");
+
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], "1.0.0");
+    assert_eq!(report["tool"], "sorark");
+    assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
+
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    let diff_004: Vec<&serde_json::Value> = diagnostics
+        .iter()
+        .filter(|d| d["rule_id"] == "ARK-DIFF-004")
+        .collect();
+    assert_eq!(
+        diff_004.len(),
+        2,
+        "expected two ARK-DIFF-004 diagnostics, got: {diff_004:#?}"
+    );
+
+    let actual = serde_json::to_string_pretty(&diff_004).unwrap() + "\n";
+    let expected = include_str!("snapshots/ark-diff-004.json");
+    assert_eq!(
+        actual, expected,
+        "ARK-DIFF-004 JSON diagnostic output changed; update the snapshot if the change is intended"
+    );
+}
+
 #[test]
 fn cli_sarif_and_wasm_binary_diff_work_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();
@@ -269,6 +314,34 @@ fn cli_supports_min_severity_filter_github_format_and_rule_explain() {
     assert!(
         patch_stdout.contains("+++ b/") && patch_stdout.contains("+env.storage()."),
         "Expected unified diff patch in stdout, got: {patch_stdout}"
+    );
+
+    // 7. `sorark lint --suggest-patch` on a file with ARK-UPG-001 emits a require_auth guard patch
+    let tmp_upg = tempfile::tempdir().unwrap();
+    let upg_src = tmp_upg.path().join("lib.rs");
+    std::fs::write(
+        &upg_src,
+        r#"
+use soroban_sdk::{contract, contractimpl, Env, BytesN};
+#[contract]
+pub struct UpgContract;
+#[contractimpl]
+impl UpgContract {
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let upg_patch_out = Command::new(sorark_bin())
+        .args(["lint", tmp_upg.path().to_str().unwrap(), "--suggest-patch"])
+        .output()
+        .unwrap();
+    let upg_patch_stdout = String::from_utf8_lossy(&upg_patch_out.stdout);
+    assert!(
+        upg_patch_stdout.contains("require_auth"),
+        "Expected require_auth guard in ARK-UPG-001 patch, got: {upg_patch_stdout}"
     );
 }
 

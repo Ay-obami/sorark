@@ -14,6 +14,8 @@ pub struct WasmMetrics {
     pub exported_functions: Vec<String>,
     /// Total number of host imports referenced by the module.
     pub import_count: usize,
+    /// Names of host functions imported by the module (`"module::name"` pairs).
+    pub host_import_names: Vec<String>,
     /// Initial linear memory pages requested (each page is 64 KiB).
     pub initial_memory_pages: Option<u64>,
     /// Maximum linear memory pages allowed, if specified.
@@ -46,6 +48,7 @@ impl WasmMetrics {
             export_count: 0,
             exported_functions: Vec::new(),
             import_count: 0,
+            host_import_names: Vec::new(),
             initial_memory_pages: None,
             max_memory_pages: None,
             has_contractspecv0: false,

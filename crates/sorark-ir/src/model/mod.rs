@@ -11,6 +11,7 @@ mod footprint;
 mod origin;
 mod sep41;
 mod sep40;
+mod sep050;
 mod specs;
 mod type_ref;
 mod unbounded;
@@ -20,6 +21,7 @@ pub use footprint::{FootprintEstimator, estimate_sc_symbol_xdr_bytes};
 pub use origin::SourceOrigin;
 pub use sep41::check_sep41_conformance;
 pub use sep40::check_sep40_conformance;
+pub use sep050::check_sep050_conformance;
 pub use specs::{
     EnumSpec, EnumVariantSpec, ErrorEnumSpec, EventParamSpec, EventSpec, FunctionParamSpec,
     FunctionSpec, StorageTier, StructFieldSpec, StructSpec, TupleStructSpec, UnionCaseSpec,

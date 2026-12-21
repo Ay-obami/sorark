@@ -11,7 +11,11 @@
 //! - [`UnprotectedWasmUpgradeRule`] (`ARK-UPG-001`)
 //! - [`MissingUpgradeMechanismRule`] (`ARK-UPG-002`)
 //! - [`UnprotectedInitializeRule`] (`ARK-INIT-001`)
+//! - [`CustomAccountCheckAuthRule`] (`ARK-AUTH-003`)
+//! - [`WeakLedgerRandomnessRule`] (`ARK-CRYPTO-001`)
+//! - [`MissingPrivilegedEventRule`] (`ARK-EVT-001`)
 
+mod custom_account_auth;
 mod invalid_ttl_bounds;
 mod loop_storage;
 mod missing_privileged_event;
@@ -23,12 +27,15 @@ mod symbol_length;
 mod temp_critical_state;
 mod external_call_order;
 mod storage_unwrap;
+mod unchecked_arithmetic;
 mod unbounded_instance;
+mod unchecked_arithmetic;
 mod unprotected_init;
 mod unprotected_upgrade;
 mod unchecked_arithmetic;
 mod weak_randomness;
 
+pub use custom_account_auth::CustomAccountCheckAuthRule;
 pub use invalid_ttl_bounds::InvalidTtlBoundsRule;
 pub use loop_storage::LoopStorageAccessRule;
 pub use missing_privileged_event::MissingPrivilegedEventRule;
@@ -40,11 +47,13 @@ pub use symbol_length::InvalidSymbolLiteralRule;
 pub use temp_critical_state::CriticalStateInTempStorageRule;
 pub use external_call_order::StateMutationAfterExternalCallRule;
 pub use storage_unwrap::StorageGetUnwrapRule;
+pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use unbounded_instance::UnboundedInstanceStorageRule;
 pub use unprotected_init::UnprotectedInitializeRule;
 pub use unprotected_upgrade::UnprotectedWasmUpgradeRule;
 pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use weak_randomness::WeakLedgerRandomnessRule;
+pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 
 use crate::parser::AstAnalysisContext;
 use sorark_ir::{Diagnostic, RuleCategory, Severity, SorarkConfig};
@@ -81,8 +90,7 @@ pub fn default_ast_rules() -> Vec<Box<dyn AstRule>> {
         Box::new(MissingUpgradeMechanismRule),
         Box::new(LargeFixedStructFootprintRule),
         Box::new(UnprotectedInitializeRule),
+        Box::new(CustomAccountCheckAuthRule),
         Box::new(WeakLedgerRandomnessRule),
-        Box::new(MissingPrivilegedEventRule),
-        Box::new(UncheckedFinancialArithmeticRule),
     ]
 }

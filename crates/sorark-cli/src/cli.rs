@@ -80,8 +80,12 @@ pub enum Commands {
         /// Verify the Stellar SEP-0040 Price Feed Oracle interface.
         #[arg(long)]
         sep40: bool,
+        /// Also verify that the contract implements the standard Stellar SEP-50 NFT Interface (`ARK-SEP-050`).
+        #[arg(long)]
+        sep050: bool,
 
-        /// Emit a unified diff patch suggesting `extend_ttl` insertions for `ARK-STOR-002` findings.
+        /// Emit unified diff patches suggesting remediations for supported findings:
+        /// `ARK-STOR-002` (`extend_ttl` insertion) and `ARK-UPG-001` (`require_auth` guard scaffold).
         #[arg(long)]
         suggest_patch: bool,
 
@@ -95,6 +99,18 @@ pub enum Commands {
         /// Path to the baseline (`v1`) contract (Rust directory, `.rs` file, or `.wasm` binary).
         #[arg(long)]
         old: Option<PathBuf>,
+
+        /// Stellar StrKey contract ID (`C...`) to fetch the baseline from the live network.
+        #[arg(long, value_name = "CONTRACT_ID")]
+        old_contract: Option<String>,
+
+        /// Network to use when fetching a live contract with `--old-contract`.
+        #[arg(long, value_name = "NETWORK", default_value = "testnet")]
+        network: String,
+
+        /// Override the Soroban RPC URL (takes precedence over `--network`).
+        #[arg(long, value_name = "URL")]
+        rpc_url: Option<String>,
 
         /// Path to the candidate (`v2`) contract (Rust directory, `.rs` file, or `.wasm` binary).
         #[arg(long)]
