@@ -206,7 +206,7 @@ mod tests {
         assert!(report.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-003"));
 
         let mut disabled_cfg = SorarkConfig::default();
-        disabled_cfg.disabled_rules.insert("ARK-WASM-003".to_string());
+        disabled_cfg.disabled_rules.push("ARK-WASM-003".to_string());
         let suppressed = inspect_wasm_bytes("float_mod", "float.wasm", &wasm, &disabled_cfg).unwrap();
         assert!(!suppressed.diagnostics.iter().any(|d| d.rule_id == "ARK-WASM-003"));
     }
