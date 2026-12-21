@@ -5,14 +5,16 @@ use crate::format::{
     OutputFormat, render_diagnostics, render_rule_catalog, render_rule_explanation,
     render_wasm_inspection,
 };
+use crate::rpc;
 use anyhow::{Context, Result, bail};
-use sorark_ast::scan_rust_path;
+use sorark_ast::{scan_rust_path, AstEngineError};
 use sorark_diff::compare_contract_modules;
 use sorark_ir::{
     ContractModule, Diagnostic, Severity, SorarkConfig, builtin_rule_catalog,
-    check_sep40_conformance, check_sep41_conformance, find_rule_descriptor,
+    check_sep40_conformance, check_sep41_conformance, check_sep050_conformance,
+    find_rule_descriptor,
 };
-use sorark_wasm::inspect_wasm_file;
+use sorark_wasm::{inspect_wasm_bytes, inspect_wasm_file};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -25,6 +27,7 @@ struct LintOptions<'a> {
     min_severity: Option<Severity>,
     verify_sep41: bool,
     verify_sep40: bool,
+    verify_sep050: bool,
     suggest_patch: bool,
     extra_excludes: &'a [String],
 }
@@ -32,6 +35,9 @@ struct LintOptions<'a> {
 /// Options passed to `sorark diff`.
 struct DiffOptions<'a> {
     old: Option<&'a Path>,
+    old_contract: Option<&'a str>,
+    network: &'a str,
+    rpc_url: Option<&'a str>,
     new: Option<&'a Path>,
     old_rev: Option<&'a str>,
     new_rev: Option<&'a str>,
@@ -67,6 +73,7 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
             min_severity,
             sep41,
             sep40,
+            sep050,
             suggest_patch,
             exclude,
         } => run_lint(
@@ -77,6 +84,7 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
                 min_severity,
                 verify_sep41: sep41,
                 verify_sep40: sep40,
+                verify_sep050: sep050,
                 suggest_patch,
                 extra_excludes: &exclude,
             },
@@ -85,6 +93,9 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
         ),
         Commands::Diff {
             old,
+            old_contract,
+            network,
+            rpc_url,
             new,
             old_rev,
             new_rev,
@@ -94,6 +105,9 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
         } => run_diff(
             &DiffOptions {
                 old: old.as_deref(),
+                old_contract: old_contract.as_deref(),
+                network: &network,
+                rpc_url: rpc_url.as_deref(),
                 new: new.as_deref(),
                 old_rev: old_rev.as_deref(),
                 new_rev: new_rev.as_deref(),
@@ -132,8 +146,11 @@ fn run_lint(
         let report = inspect_wasm_file(opts.path, &effective_config)?;
         (report.module, report.diagnostics)
     } else {
-        let report = scan_rust_path(opts.path, &effective_config)?;
-        (report.context.module, report.diagnostics)
+        match scan_rust_path(opts.path, &effective_config) {
+            Ok(report) => (report.context.module, report.diagnostics),
+            Err(AstEngineError::NoRustFiles { .. }) => return Ok(ExitCode::SUCCESS),
+            Err(e) => return Err(e.into()),
+        }
     };
 
     if opts.verify_sep41 {
@@ -141,6 +158,9 @@ fn run_lint(
     }
     if opts.verify_sep40 {
         diagnostics.extend(check_sep40_conformance(&module, &effective_config));
+    }
+    if opts.verify_sep050 {
+        diagnostics.extend(check_sep050_conformance(&module, &effective_config));
     }
 
     if let Some(filter) = opts.rule_filter {
@@ -154,7 +174,7 @@ fn run_lint(
     print!("{rendered}");
 
     if opts.suggest_patch {
-        let patch = generate_suggested_ttl_patches(&diagnostics);
+        let patch = generate_suggested_patches(&diagnostics);
         if !patch.is_empty() {
             print!("\n{patch}");
         }
@@ -166,13 +186,38 @@ fn run_lint(
     ))
 }
 
-/// Executes `sorark diff` between a baseline (`--old` or `--old-rev`) and candidate (`--new` or `--new-rev`) contract.
+/// Executes `sorark diff` between a baseline (`--old`, `--old-contract`, or `--old-rev`) and
+/// candidate (`--new` or `--new-rev`) contract, diffing against the live on-chain bytecode
+/// when `--old-contract <C...> --network <testnet|mainnet|futurenet>` is supplied.
 fn run_diff(
     opts: &DiffOptions<'_>,
     config: &SorarkConfig,
     fail_on_severity: Option<&FailOnSeverity>,
 ) -> Result<ExitCode> {
-    let (old_module, new_module) = match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
+    let (old_module, new_module) = if let Some(contract_id) = opts.old_contract {
+        let Some(new_path) = opts.new else {
+            bail!(
+                "`--old-contract <CONTRACT_ID>` requires `--new <PATH>` for the candidate (`v2`) contract."
+            );
+        };
+        let network = rpc::resolve_network(opts.network, opts.rpc_url);
+        let wasm_bytes = rpc::fetch_live_wasm(contract_id, &network).with_context(|| {
+            format!(
+                "Failed to fetch the live WASM for contract `{contract_id}` from `{}`",
+                network.rpc_url()
+            )
+        })?;
+        let report = inspect_wasm_bytes(contract_id, contract_id, &wasm_bytes, config)?;
+        let old_mod = report.module;
+        let new_mod = load_contract_module(new_path, config).with_context(|| {
+            format!(
+                "Failed to load candidate (--new) contract `{}`",
+                new_path.display()
+            )
+        })?;
+        (old_mod, new_mod)
+    } else {
+        match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
         (Some(old_path), Some(new_path), None, None) => {
             let old_mod = load_contract_module(old_path, config).with_context(|| {
                 format!(
@@ -201,8 +246,9 @@ fn run_diff(
         }
         _ => {
             bail!(
-                "Specify either `--old <PATH> --new <PATH>` or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
+                "Specify either `--old <PATH> --new <PATH>`, `--old-contract <CONTRACT_ID> --network <NETWORK> --new <PATH>`, or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
             );
+        }
         }
     };
 
@@ -275,29 +321,45 @@ fn load_contract_module_from_git_rev(
     Ok(report.context.module)
 }
 
-/// Generates unified diff auto-remediation suggestions for `ARK-STOR-002` (missing `extend_ttl`) findings.
-fn generate_suggested_ttl_patches(diagnostics: &[Diagnostic]) -> String {
+/// Generates unified diff auto-remediation suggestions for supported rule findings.
+///
+/// Currently covers:
+/// - `ARK-STOR-002`: missing `extend_ttl` — inserts the appropriate `extend_ttl` call.
+/// - `ARK-UPG-001`: unprotected `update_current_contract_wasm` — prepends an `admin.require_auth()` guard scaffold.
+fn generate_suggested_patches(diagnostics: &[Diagnostic]) -> String {
     let mut out = String::new();
     for d in diagnostics {
-        if d.rule_id != "ARK-STOR-002" {
-            continue;
+        match d.rule_id.as_str() {
+            "ARK-STOR-002" => {
+                let Some(span) = &d.span else { continue };
+                let snippet = span.snippet.as_deref().unwrap_or("");
+                let suggested_call = if snippet.contains(".instance()") {
+                    "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
+                } else {
+                    let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
+                    format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
+                };
+                let _ = writeln!(out, "--- a/{}", span.file);
+                let _ = writeln!(out, "+++ b/{}", span.file);
+                let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
+                let _ = writeln!(out, " {snippet}");
+                let _ = writeln!(out, "+{suggested_call}");
+            }
+            "ARK-UPG-001" => {
+                let Some(span) = &d.span else { continue };
+                let snippet = span.snippet.as_deref().unwrap_or("");
+                // Scaffold: load admin from storage and require_auth before the upgrade call.
+                let guard = "\
+let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();\n\
++admin.require_auth();";
+                let _ = writeln!(out, "--- a/{}", span.file);
+                let _ = writeln!(out, "+++ b/{}", span.file);
+                let _ = writeln!(out, "@@ -{},1 +{},3 @@", span.line, span.line);
+                let _ = writeln!(out, "+{guard}");
+                let _ = writeln!(out, " {snippet}");
+            }
+            _ => {}
         }
-        let Some(span) = &d.span else {
-            continue;
-        };
-        let snippet = span.snippet.as_deref().unwrap_or("");
-        let suggested_call = if snippet.contains(".instance()") {
-            "env.storage().instance().extend_ttl(17_280, 518_400);".to_string()
-        } else {
-            let key_arg = extract_first_arg_from_set_snippet(snippet).unwrap_or("&key");
-            format!("env.storage().persistent().extend_ttl({key_arg}, 17_280, 518_400);")
-        };
-
-        let _ = writeln!(out, "--- a/{}", span.file);
-        let _ = writeln!(out, "+++ b/{}", span.file);
-        let _ = writeln!(out, "@@ -{},1 +{},2 @@", span.line, span.line);
-        let _ = writeln!(out, " {snippet}");
-        let _ = writeln!(out, "+{suggested_call}");
     }
     out
 }

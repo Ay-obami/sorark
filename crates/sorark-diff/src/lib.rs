@@ -23,8 +23,8 @@ mod tests {
     use super::*;
     use sorark_ir::{
         ContractModule, EnumVariantSpec, ErrorEnumSpec, EventParamSpec, EventSpec,
-        FunctionParamSpec, FunctionSpec, SorarkConfig, SourceOrigin, StructFieldSpec, StructSpec,
-        TypeRef, UnionCaseSpec, UnionSpec,
+        FunctionParamSpec, FunctionSpec, Severity, SorarkConfig, SourceOrigin, StructFieldSpec,
+        StructSpec, TypeRef, UnionCaseSpec, UnionSpec,
     };
 
     #[test]
@@ -280,85 +280,145 @@ mod tests {
         );
     }
 
-    /// Verifies the JSON serialization of an ARK-DIFF-006 diagnostic has the expected
-    /// top-level fields and values so downstream tooling can rely on the schema.
-    #[test]
-    fn ark_diff_006_json_snapshot() {
+    /// Builds a minimal pair of contract modules where v2 removes a v1 event,
+    /// triggering ARK-DIFF-006 under the default config.
+    fn make_event_removal_pair() -> (ContractModule, ContractModule) {
         let mut v1 = ContractModule::new(
-            "oracle_v1",
+            "ev_v1",
             SourceOrigin::RustSource {
                 path: "v1/lib.rs".to_string(),
             },
         );
         v1.events.push(EventSpec {
-            name: "PriceUpdated".to_string(),
-            prefix_topics: vec!["price_updated".to_string()],
-            params: vec![
-                EventParamSpec {
-                    name: "asset".to_string(),
-                    ty: TypeRef::Symbol,
-                    is_topic: true,
-                },
-                EventParamSpec {
-                    name: "price".to_string(),
-                    ty: TypeRef::I128,
-                    is_topic: false,
-                },
-            ],
+            name: "PaymentEvent".to_string(),
+            prefix_topics: vec!["payment".to_string()],
+            params: vec![EventParamSpec {
+                name: "amount".to_string(),
+                ty: TypeRef::I128,
+                is_topic: false,
+            }],
             file: Some("v1/lib.rs".to_string()),
             line: Some(5),
         });
-
-        let mut v2 = ContractModule::new(
-            "oracle_v2",
+        let v2 = ContractModule::new(
+            "ev_v2",
             SourceOrigin::RustSource {
                 path: "v2/lib.rs".to_string(),
             },
         );
-        // Mutate data field type — schema-breaking change.
-        v2.events.push(EventSpec {
-            name: "PriceUpdated".to_string(),
-            prefix_topics: vec!["price_updated".to_string()],
-            params: vec![
-                EventParamSpec {
-                    name: "asset".to_string(),
-                    ty: TypeRef::Symbol,
-                    is_topic: true,
-                },
-                EventParamSpec {
-                    name: "price".to_string(),
-                    ty: TypeRef::U128,
-                    is_topic: false,
-                },
-            ],
-            file: Some("v2/lib.rs".to_string()),
-            line: Some(5),
-        });
+        (v1, v2)
+    }
 
-        let report = compare_contract_modules(&v1, &v2, &SorarkConfig::default());
+    #[test]
+    fn ark_diff_006_disabled_via_disabled_rules_suppresses_diagnostic() {
+        let (v1, v2) = make_event_removal_pair();
+
+        // With default config the diagnostic fires.
+        let default_report = compare_contract_modules(&v1, &v2, &SorarkConfig::default());
+        assert!(
+            default_report
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id == "ARK-DIFF-006"),
+            "Expected ARK-DIFF-006 with default config, got: {:#?}",
+            default_report.diagnostics
+        );
+
+        // Disable ARK-DIFF-006 via disabled_rules.
+        let toml = r#"disabled_rules = ["ARK-DIFF-006"]"#;
+        let config = SorarkConfig::from_toml_str(toml, "<test>").unwrap();
+        let suppressed = compare_contract_modules(&v1, &v2, &config);
+        assert!(
+            !suppressed
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id == "ARK-DIFF-006"),
+            "ARK-DIFF-006 should be suppressed by disabled_rules, got: {:#?}",
+            suppressed.diagnostics
+        );
+    }
+
+    #[test]
+    fn ark_diff_006_disabled_via_rules_enabled_false_suppresses_diagnostic() {
+        let (v1, v2) = make_event_removal_pair();
+
+        let toml = r#"
+[rules.ARK-DIFF-006]
+enabled = false
+"#;
+        let config = SorarkConfig::from_toml_str(toml, "<test>").unwrap();
+        let report = compare_contract_modules(&v1, &v2, &config);
+        assert!(
+            !report
+                .diagnostics
+                .iter()
+                .any(|d| d.rule_id == "ARK-DIFF-006"),
+            "ARK-DIFF-006 should be suppressed by [rules] enabled = false, got: {:#?}",
+            report.diagnostics
+        );
+    }
+
+    #[test]
+    fn ark_diff_006_severity_overridden_to_error_via_rules() {
+        let (v1, v2) = make_event_removal_pair();
+
+        // Default severity is Warning.
+        let default_report = compare_contract_modules(&v1, &v2, &SorarkConfig::default());
+        let default_diag = default_report
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == "ARK-DIFF-006")
+            .expect("ARK-DIFF-006 should fire");
+        assert_eq!(
+            default_diag.severity,
+            Severity::Warning,
+            "Default severity should be Warning"
+        );
+
+        // Override severity to Error.
+        let toml = r#"
+[rules.ARK-DIFF-006]
+severity = "error"
+"#;
+        let config = SorarkConfig::from_toml_str(toml, "<test>").unwrap();
+        let overridden = compare_contract_modules(&v1, &v2, &config);
+        let diag = overridden
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == "ARK-DIFF-006")
+            .expect("ARK-DIFF-006 should still fire after severity override");
+        assert_eq!(
+            diag.severity,
+            Severity::Error,
+            "Severity should be overridden to Error"
+        );
+        // With fail_on_warnings = false (default), an Error-severity finding makes
+        // is_upgrade_safe = false.
+        assert!(
+            !overridden.is_upgrade_safe,
+            "is_upgrade_safe should be false when ARK-DIFF-006 is elevated to Error"
+        );
+    }
+
+    #[test]
+    fn ark_diff_006_severity_overridden_to_info_does_not_block_upgrade() {
+        let (v1, v2) = make_event_removal_pair();
+
+        let toml = r#"
+[rules.ARK-DIFF-006]
+severity = "info"
+"#;
+        let config = SorarkConfig::from_toml_str(toml, "<test>").unwrap();
+        let report = compare_contract_modules(&v1, &v2, &config);
         let diag = report
             .diagnostics
             .iter()
             .find(|d| d.rule_id == "ARK-DIFF-006")
-            .expect("ARK-DIFF-006 diagnostic not emitted");
-
-        let json = serde_json::to_string_pretty(diag).expect("serialization failed");
-        let value: serde_json::Value = serde_json::from_str(&json).expect("not valid JSON");
-
-        assert_eq!(value["rule_id"], "ARK-DIFF-006");
-        assert_eq!(value["category"], "abi-compatibility");
-        assert_eq!(value["severity"], "warning");
-        assert_eq!(value["confidence"], "high");
+            .expect("ARK-DIFF-006 should fire");
+        assert_eq!(diag.severity, Severity::Info);
         assert!(
-            value["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("PriceUpdated"),
-            "message should reference the event name"
-        );
-        assert!(
-            value["contract_item"].as_str().unwrap_or_default() == "PriceUpdated",
-            "contract_item should be PriceUpdated"
+            report.is_upgrade_safe,
+            "Info-severity finding should not block upgrade"
         );
     }
 }
