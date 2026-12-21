@@ -5,6 +5,7 @@ use crate::format::{
     OutputFormat, render_diagnostics, render_rule_catalog, render_rule_explanation,
     render_wasm_inspection,
 };
+use crate::rpc;
 use anyhow::{Context, Result, bail};
 use sorark_ast::scan_rust_path;
 use sorark_diff::compare_contract_modules;
@@ -12,7 +13,7 @@ use sorark_ir::{
     ContractModule, Diagnostic, Severity, SorarkConfig, builtin_rule_catalog,
     check_sep40_conformance, check_sep41_conformance, find_rule_descriptor,
 };
-use sorark_wasm::inspect_wasm_file;
+use sorark_wasm::{inspect_wasm_bytes, inspect_wasm_file};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -32,6 +33,9 @@ struct LintOptions<'a> {
 /// Options passed to `sorark diff`.
 struct DiffOptions<'a> {
     old: Option<&'a Path>,
+    old_contract: Option<&'a str>,
+    network: &'a str,
+    rpc_url: Option<&'a str>,
     new: Option<&'a Path>,
     old_rev: Option<&'a str>,
     new_rev: Option<&'a str>,
@@ -85,6 +89,9 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
         ),
         Commands::Diff {
             old,
+            old_contract,
+            network,
+            rpc_url,
             new,
             old_rev,
             new_rev,
@@ -94,6 +101,9 @@ pub fn execute(cli: Cli) -> Result<ExitCode> {
         } => run_diff(
             &DiffOptions {
                 old: old.as_deref(),
+                old_contract: old_contract.as_deref(),
+                network: &network,
+                rpc_url: rpc_url.as_deref(),
                 new: new.as_deref(),
                 old_rev: old_rev.as_deref(),
                 new_rev: new_rev.as_deref(),
@@ -166,13 +176,38 @@ fn run_lint(
     ))
 }
 
-/// Executes `sorark diff` between a baseline (`--old` or `--old-rev`) and candidate (`--new` or `--new-rev`) contract.
+/// Executes `sorark diff` between a baseline (`--old`, `--old-contract`, or `--old-rev`) and
+/// candidate (`--new` or `--new-rev`) contract, diffing against the live on-chain bytecode
+/// when `--old-contract <C...> --network <testnet|mainnet|futurenet>` is supplied.
 fn run_diff(
     opts: &DiffOptions<'_>,
     config: &SorarkConfig,
     fail_on_severity: Option<&FailOnSeverity>,
 ) -> Result<ExitCode> {
-    let (old_module, new_module) = match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
+    let (old_module, new_module) = if let Some(contract_id) = opts.old_contract {
+        let Some(new_path) = opts.new else {
+            bail!(
+                "`--old-contract <CONTRACT_ID>` requires `--new <PATH>` for the candidate (`v2`) contract."
+            );
+        };
+        let network = rpc::resolve_network(opts.network, opts.rpc_url);
+        let wasm_bytes = rpc::fetch_live_wasm(contract_id, &network).with_context(|| {
+            format!(
+                "Failed to fetch the live WASM for contract `{contract_id}` from `{}`",
+                network.rpc_url()
+            )
+        })?;
+        let report = inspect_wasm_bytes(contract_id, contract_id, &wasm_bytes, config)?;
+        let old_mod = report.module;
+        let new_mod = load_contract_module(new_path, config).with_context(|| {
+            format!(
+                "Failed to load candidate (--new) contract `{}`",
+                new_path.display()
+            )
+        })?;
+        (old_mod, new_mod)
+    } else {
+        match (opts.old, opts.new, opts.old_rev, opts.new_rev) {
         (Some(old_path), Some(new_path), None, None) => {
             let old_mod = load_contract_module(old_path, config).with_context(|| {
                 format!(
@@ -201,8 +236,9 @@ fn run_diff(
         }
         _ => {
             bail!(
-                "Specify either `--old <PATH> --new <PATH>` or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
+                "Specify either `--old <PATH> --new <PATH>`, `--old-contract <CONTRACT_ID> --network <NETWORK> --new <PATH>`, or `--old-rev <GIT_REF> --new-rev <GIT_REF> [--path <DIR>]`."
             );
+        }
         }
     };
 
