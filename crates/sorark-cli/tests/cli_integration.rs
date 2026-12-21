@@ -670,3 +670,36 @@ fn cli_inspect_text_surfaces_wasm_metrics() {
         "text inspect should contain 'Host Imports:': {txt}"
     );
 }
+
+#[test]
+fn rules_explain_ark_diff_006_output_is_accurate() {
+    let out = Command::new(sorark_bin())
+        .args(["rules", "--explain", "ARK-DIFF-006"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "rules --explain should exit 0");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert!(
+        stdout.contains("ARK-DIFF-006"),
+        "explain output must include the rule ID: {stdout}"
+    );
+    assert!(
+        stdout.contains("Vulnerable Example:"),
+        "explain output must include a Vulnerable Example section: {stdout}"
+    );
+    assert!(
+        stdout.contains("Remediated Example:"),
+        "explain output must include a Remediated Example section: {stdout}"
+    );
+    assert!(
+        stdout.contains("contractevent"),
+        "explain output must reference #[contractevent] from the rule description: {stdout}"
+    );
+    assert!(
+        stdout.contains("DepositEvent"),
+        "explain output must include the DepositEvent example from the catalog: {stdout}"
+    );
+}
