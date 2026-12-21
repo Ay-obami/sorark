@@ -90,6 +90,29 @@ pub(super) fn render_wasm_inspection_markdown(report: &WasmInspectionReport) -> 
     if let Some(ref soroban_env) = report.metrics.rs_soroban_env_version {
         let _ = writeln!(out, "| **Soroban Env** | `{soroban_env}` |");
     }
+    if let Some(pre) = report.metrics.pre_release_version {
+        let _ = writeln!(out, "| **Pre-release Version** | `{pre}` |");
+    }
+    let _ = writeln!(
+        out,
+        "| **Max Memory Pages** | `{}` |",
+        report
+            .metrics
+            .max_memory_pages
+            .map_or_else(|| "unset".to_string(), |p| p.to_string())
+    );
+    let _ = writeln!(
+        out,
+        "| **Float Instructions** | `{}` |",
+        report.metrics.float_instruction_count
+    );
+    if !report.metrics.panic_string_matches.is_empty() {
+        let _ = writeln!(
+            out,
+            "| **Panic Strings** | `{}` match(es) |",
+            report.metrics.panic_string_matches.len()
+        );
+    }
 
     if !report.module.structs.is_empty() {
         out.push_str("\n### `#[contracttype]` Named Structs (`ScMap`)\n\n");
@@ -216,6 +239,29 @@ fn append_header(out: &mut String, report: &WasmInspectionReport) {
     );
     let _ = writeln!(out, "Exports:              {}", report.metrics.export_count);
     let _ = writeln!(out, "Host Imports:         {}", report.metrics.import_count);
+    let _ = writeln!(
+        out,
+        "Max Memory Pages:     {}",
+        report
+            .metrics
+            .max_memory_pages
+            .map_or_else(|| "unset".to_string(), |p| p.to_string())
+    );
+    let _ = writeln!(
+        out,
+        "Float Instructions:   {}",
+        report.metrics.float_instruction_count
+    );
+    if !report.metrics.panic_string_matches.is_empty() {
+        let _ = writeln!(
+            out,
+            "Panic Strings:        {} match(es)",
+            report.metrics.panic_string_matches.len()
+        );
+    }
+    if let Some(pre) = report.metrics.pre_release_version {
+        let _ = writeln!(out, "Pre-release Version:  {pre}");
+    }
     if let Some(ref rustc) = report.metrics.rustc_version {
         let _ = writeln!(out, "Rustc:                {rustc}");
     }

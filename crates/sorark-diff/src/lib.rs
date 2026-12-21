@@ -279,4 +279,86 @@ mod tests {
             report.diagnostics
         );
     }
+
+    /// Verifies the JSON serialization of an ARK-DIFF-006 diagnostic has the expected
+    /// top-level fields and values so downstream tooling can rely on the schema.
+    #[test]
+    fn ark_diff_006_json_snapshot() {
+        let mut v1 = ContractModule::new(
+            "oracle_v1",
+            SourceOrigin::RustSource {
+                path: "v1/lib.rs".to_string(),
+            },
+        );
+        v1.events.push(EventSpec {
+            name: "PriceUpdated".to_string(),
+            prefix_topics: vec!["price_updated".to_string()],
+            params: vec![
+                EventParamSpec {
+                    name: "asset".to_string(),
+                    ty: TypeRef::Symbol,
+                    is_topic: true,
+                },
+                EventParamSpec {
+                    name: "price".to_string(),
+                    ty: TypeRef::I128,
+                    is_topic: false,
+                },
+            ],
+            file: Some("v1/lib.rs".to_string()),
+            line: Some(5),
+        });
+
+        let mut v2 = ContractModule::new(
+            "oracle_v2",
+            SourceOrigin::RustSource {
+                path: "v2/lib.rs".to_string(),
+            },
+        );
+        // Mutate data field type — schema-breaking change.
+        v2.events.push(EventSpec {
+            name: "PriceUpdated".to_string(),
+            prefix_topics: vec!["price_updated".to_string()],
+            params: vec![
+                EventParamSpec {
+                    name: "asset".to_string(),
+                    ty: TypeRef::Symbol,
+                    is_topic: true,
+                },
+                EventParamSpec {
+                    name: "price".to_string(),
+                    ty: TypeRef::U128,
+                    is_topic: false,
+                },
+            ],
+            file: Some("v2/lib.rs".to_string()),
+            line: Some(5),
+        });
+
+        let report = compare_contract_modules(&v1, &v2, &SorarkConfig::default());
+        let diag = report
+            .diagnostics
+            .iter()
+            .find(|d| d.rule_id == "ARK-DIFF-006")
+            .expect("ARK-DIFF-006 diagnostic not emitted");
+
+        let json = serde_json::to_string_pretty(diag).expect("serialization failed");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("not valid JSON");
+
+        assert_eq!(value["rule_id"], "ARK-DIFF-006");
+        assert_eq!(value["category"], "abi-compatibility");
+        assert_eq!(value["severity"], "warning");
+        assert_eq!(value["confidence"], "high");
+        assert!(
+            value["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("PriceUpdated"),
+            "message should reference the event name"
+        );
+        assert!(
+            value["contract_item"].as_str().unwrap_or_default() == "PriceUpdated",
+            "contract_item should be PriceUpdated"
+        );
+    }
 }

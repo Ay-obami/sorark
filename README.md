@@ -316,6 +316,48 @@ env.storage().persistent().set(&DataKey::Order(id), &order);
 
 ---
 
+## VS Code Extension
+
+A VS Code extension is scaffolded under [`editors/vscode/`](./editors/vscode/). It provides:
+
+* **Lint on save** — runs `sorark lint --format json` automatically when any Rust file is saved and surfaces findings in the Problems panel.
+* **`SORARK: Run Lint on Workspace`** command — manually trigger a full workspace lint.
+* **`SORARK: Inspect WASM Binary`** command — pick a `.wasm` file and view the markdown inspection report in a VS Code webview.
+* **`sorark.toml` JSON validation** — links the published [`schemas/sorark.toml.json`](./schemas/sorark.toml.json) schema so TOML keys are validated with inline error highlighting (requires a TOML language extension that honours `jsonValidation`).
+
+**Settings:**
+
+| Setting | Default | Description |
+| :--- | :--- | :--- |
+| `sorark.binaryPath` | `"sorark"` | Path to the sorark binary (or just `"sorark"` if it is on `PATH`). |
+| `sorark.lintOnSave` | `true` | Enable/disable automatic lint on Rust file save. |
+| `sorark.minSeverity` | `"info"` | Minimum severity level to show in the Problems panel. |
+
+**Building the extension locally:**
+
+```sh
+cd editors/vscode
+npm install
+npm run compile
+# Press F5 in VS Code to open the Extension Development Host
+```
+
+---
+
+## `sorark.toml` JSON Schema
+
+A machine-readable JSON Schema for `sorark.toml` is published at [`schemas/sorark.toml.json`](./schemas/sorark.toml.json). To enable schema-driven auto-complete and validation in VS Code, add the following to your workspace `.vscode/settings.json`:
+
+```json
+{
+  "evenBetterToml.schema.associations": {
+    "sorark.toml": "https://raw.githubusercontent.com/sorark-labs/sorark/main/schemas/sorark.toml.json"
+  }
+}
+```
+
+---
+
 ## Documentation, Roadmap & Contributing
 
 * **Internal Architecture:** Read [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for a deep dive into the two-pass AST engine, SEP-0048 XDR decoder, and `ContractModule` intermediate representation.
