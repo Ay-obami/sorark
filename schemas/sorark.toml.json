@@ -12,6 +12,7 @@
       "default": 4096,
       "description": "Minimum allowed TTL extension target for persistent/instance entries (ledgers). Mainnet default: 4096 (~5.6 hours)."
     },
+    "type": [1,2,3,4,5]
     "min_temp_ttl": {
       "type": "integer",
       "minimum": 0,
