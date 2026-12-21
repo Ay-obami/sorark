@@ -667,4 +667,104 @@ mod tests {
         assert!(crypto_diags.iter().any(|d| d.message.contains("pick_winner")));
         assert!(crypto_diags.iter().any(|d| d.message.contains("roll_via_local")));
     }
+
+    // ── Fuzz-target verification tests (issue #250) ──────────────────────
+    //
+    // These tests are the CI-visible counterpart to the libFuzzer target in
+    // `crates/sorark-ast/fuzz/fuzz_targets/fuzz_parse_source.rs`.  They feed
+    // a hand-picked set of edge-case inputs to `parse_single_source` (and, on
+    // success, `run_rules_on_context`) and assert that neither function panics.
+    // A parse error (`Err`) is an acceptable outcome; a panic is not.
+
+    fn assert_parse_no_panic(label: &str, src: &str) {
+        if let Ok(ctx) = parse_single_source("fuzz_verify", "src/lib.rs", src) {
+            let _ = run_rules_on_context(&ctx, &SorarkConfig::default());
+        }
+        // If we reach here without unwinding, the invariant holds.
+        let _ = label; // suppress unused-variable lint in release builds
+    }
+
+    #[test]
+    fn fuzz_verify_empty_input_does_not_panic() {
+        assert_parse_no_panic("empty", "");
+    }
+
+    #[test]
+    fn fuzz_verify_whitespace_only_does_not_panic() {
+        assert_parse_no_panic("whitespace", "   \n\t\r\n  ");
+    }
+
+    #[test]
+    fn fuzz_verify_non_rust_gibberish_does_not_panic() {
+        assert_parse_no_panic("gibberish", "@@@!!!???###$$$%%%^^^&&&***((()))___---+++===");
+    }
+
+    #[test]
+    fn fuzz_verify_valid_rust_but_no_soroban_does_not_panic() {
+        assert_parse_no_panic(
+            "plain_rust",
+            r#"fn main() { println!("hello"); }"#,
+        );
+    }
+
+    #[test]
+    fn fuzz_verify_unclosed_brace_does_not_panic() {
+        assert_parse_no_panic("unclosed_brace", "pub fn foo() {");
+    }
+
+    #[test]
+    fn fuzz_verify_deeply_nested_braces_does_not_panic() {
+        let nested = "{".repeat(500) + &"}".repeat(500);
+        assert_parse_no_panic("deeply_nested", &nested);
+    }
+
+    #[test]
+    fn fuzz_verify_unicode_identifiers_do_not_panic() {
+        assert_parse_no_panic(
+            "unicode",
+            "pub struct Ñoño { pub café: u32, pub 日本語: i64 }",
+        );
+    }
+
+    #[test]
+    fn fuzz_verify_null_bytes_do_not_panic() {
+        // \x00 bytes are invalid in Rust source; the parser should reject them
+        // gracefully rather than panicking.
+        let src = "pub fn f\x00oo() {}";
+        assert_parse_no_panic("null_byte", src);
+    }
+
+    #[test]
+    fn fuzz_verify_very_long_identifier_does_not_panic() {
+        let long_name = "x".repeat(100_000);
+        let src = format!("pub fn {long_name}() {{}}");
+        assert_parse_no_panic("long_ident", &src);
+    }
+
+    #[test]
+    fn fuzz_verify_all_soroban_attributes_together_do_not_panic() {
+        assert_parse_no_panic(
+            "all_attrs",
+            r#"
+            use soroban_sdk::{
+                contract, contractimpl, contracttype, contracterror,
+                contractevent, Address, BytesN, Env, Map, Symbol, Vec,
+            };
+
+            #[contracttype] pub struct S { pub f: Map<Address, i128> }
+            #[contracttype] pub enum K { A, B(Address) }
+            #[contracterror] #[derive(Copy, Clone, Debug, PartialEq)] pub enum E { Bad = 1 }
+            #[contractevent] pub struct Ev { #[topic] pub who: Address, pub amt: i128 }
+            #[contract] pub struct C;
+            #[contractimpl] impl C {
+                pub fn go(env: Env, user: Address) -> Result<(), E> {
+                    user.require_auth();
+                    env.storage().persistent().set(&K::A, &42_i128);
+                    env.storage().persistent().extend_ttl(&K::A, 17_280, 518_400);
+                    Ok(())
+                }
+            }
+            "#,
+        );
+    }
 }

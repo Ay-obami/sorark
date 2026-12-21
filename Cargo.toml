@@ -9,6 +9,7 @@ members = [
     "crates/sorark-lsp",
 ]
 exclude = [
+    "crates/sorark-ast/fuzz",
     "examples/vulnerable-vault",
     "examples/upgrade-v1",
     "examples/upgrade-v2-broken",
