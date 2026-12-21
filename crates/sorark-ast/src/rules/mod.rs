@@ -29,10 +29,8 @@ mod external_call_order;
 mod storage_unwrap;
 mod unchecked_arithmetic;
 mod unbounded_instance;
-mod unchecked_arithmetic;
 mod unprotected_init;
 mod unprotected_upgrade;
-mod unchecked_arithmetic;
 mod weak_randomness;
 
 pub use custom_account_auth::CustomAccountCheckAuthRule;
@@ -51,9 +49,7 @@ pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use unbounded_instance::UnboundedInstanceStorageRule;
 pub use unprotected_init::UnprotectedInitializeRule;
 pub use unprotected_upgrade::UnprotectedWasmUpgradeRule;
-pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use weak_randomness::WeakLedgerRandomnessRule;
-pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 
 use crate::parser::AstAnalysisContext;
 use sorark_ir::{Diagnostic, RuleCategory, Severity, SorarkConfig};

@@ -270,7 +270,7 @@ pub enum DataKey {
 }
 
 /// Descriptors for compiled WebAssembly binary resource and SEP-0048/SEP-0041 checks (`ARK-WASM-*`, `ARK-SEP-*`).
-fn wasm_rule_descriptors() -> [RuleDescriptor; 7] {
+fn wasm_rule_descriptors() -> [RuleDescriptor; 8] {
     [
         RuleDescriptor {
             id: "ARK-WASM-001",
