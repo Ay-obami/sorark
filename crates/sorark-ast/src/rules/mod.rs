@@ -51,6 +51,7 @@ pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use unbounded_instance::UnboundedInstanceStorageRule;
 pub use unprotected_init::UnprotectedInitializeRule;
 pub use unprotected_upgrade::UnprotectedWasmUpgradeRule;
+pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 pub use weak_randomness::WeakLedgerRandomnessRule;
 pub use unchecked_arithmetic::UncheckedFinancialArithmeticRule;
 
