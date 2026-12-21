@@ -48,6 +48,7 @@ This document tracks completed releases and upcoming engineering milestones (`v0
 - [ ] **`ARK-EVT-001` (Missing Audit Events on Privileged State Transitions):** Warn when `upgrade`, `set_admin`, or `pause` entrypoints mutate privileged storage without publishing a contract event.
 - [ ] **Enhanced CLI Flags & Profiles:** Add `sorark init --profile strict|balanced`, `--exclude <GLOB>`, `--fail-on-severity <SEV>`, `sorark completions <SHELL>`, and extended `contractmetav0` / memory metrics in `sorark inspect --format markdown`.
 - [ ] **Enhanced Composite GitHub Action (`action.yml`):** Combine `$GITHUB_STEP_SUMMARY`, `report-path`, and `exit-code` outputs with `--old-rev`/`--new-rev` and `--sep41`, self-tested in CI.
+- [x] **WASM Parser Fuzz Target (`crates/sorark-wasm/fuzz`):** `cargo-fuzz` / libFuzzer target (`parse_wasm_bytes`) feeding arbitrary byte slices to `inspect_wasm_bytes`; CI smoke-runs for 15 s on nightly to catch panics on malformed WASM inputs.
 
 ### Milestone `v0.6.0` — On-Chain Soroban RPC Diffing & SEP Conformance Suites
 
