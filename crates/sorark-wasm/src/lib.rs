@@ -169,6 +169,75 @@ mod tests {
         assert!(report.diagnostics.is_empty());
     }
 
+    #[test]
+    fn ark_wasm_001_reports_each_missing_sep_0048_section() {
+        let wasm = b"\0asm\x01\0\0\0";
+        let report =
+            inspect_wasm_bytes("empty_mod", "empty.wasm", wasm, &SorarkConfig::default()).unwrap();
+        let missing_sections: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.rule_id == "ARK-WASM-001")
+            .collect();
+
+        assert_eq!(missing_sections.len(), 2);
+        assert!(missing_sections.iter().any(|diagnostic| {
+            diagnostic
+                .title
+                .contains("Missing SEP-0048 `contractspecv0`")
+        }));
+        assert!(missing_sections.iter().any(|diagnostic| {
+            diagnostic
+                .title
+                .contains("Missing SEP-0048 `contractenvmetav0`")
+        }));
+    }
+
+    #[test]
+    fn ark_wasm_001_handles_size_threshold_boundaries() {
+        let wasm = encode_soroban_wasm_with_specs(22, &[]).unwrap();
+        let byte_size = wasm.len();
+
+        let mut cfg = SorarkConfig::default();
+        cfg.wasm_warn_bytes = byte_size;
+        cfg.wasm_max_bytes = byte_size + 1;
+        let at_warning_threshold =
+            inspect_wasm_bytes("boundary_mod", "boundary.wasm", &wasm, &cfg).unwrap();
+        assert!(
+            at_warning_threshold
+                .diagnostics
+                .iter()
+                .all(|diagnostic| {
+                    diagnostic.title != "WASM Binary Approaching Stellar Ledger Size Limit"
+                        && diagnostic.title
+                            != "WASM Binary Exceeds Stellar Ledger Entry Size Limit"
+                })
+        );
+
+        cfg.wasm_warn_bytes = byte_size - 1;
+        cfg.wasm_max_bytes = byte_size;
+        let above_warning_threshold =
+            inspect_wasm_bytes("boundary_mod", "boundary.wasm", &wasm, &cfg).unwrap();
+        assert!(above_warning_threshold.diagnostics.iter().any(|diagnostic| {
+            diagnostic.title == "WASM Binary Approaching Stellar Ledger Size Limit"
+                && diagnostic.severity == sorark_ir::Severity::Warning
+        }));
+        assert!(!above_warning_threshold.diagnostics.iter().any(|diagnostic| {
+            diagnostic.title == "WASM Binary Exceeds Stellar Ledger Entry Size Limit"
+        }));
+
+        cfg.wasm_max_bytes = byte_size - 1;
+        let above_maximum =
+            inspect_wasm_bytes("boundary_mod", "boundary.wasm", &wasm, &cfg).unwrap();
+        assert!(above_maximum.diagnostics.iter().any(|diagnostic| {
+            diagnostic.title == "WASM Binary Exceeds Stellar Ledger Entry Size Limit"
+                && diagnostic.severity == sorark_ir::Severity::Error
+        }));
+        assert!(!above_maximum.diagnostics.iter().any(|diagnostic| {
+            diagnostic.title == "WASM Binary Approaching Stellar Ledger Size Limit"
+        }));
+    }
+
     fn wasm_with_code_body(type_bytes: &[u8], body_bytes: &[u8]) -> Vec<u8> {
         let mut wasm = encode_soroban_wasm_with_specs(22, &[]).unwrap();
         // Type section (id = 1): 1 function type
