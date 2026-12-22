@@ -864,3 +864,133 @@ fn cli_lint_wasm_json_snapshot_for_ark_wasm_001() {
     let expected = include_str!("snapshots/ark-wasm-001.json");
     assert_eq!(actual, expected, "ARK-WASM-001 JSON snapshot changed; update if intended");
 }
+
+#[test]
+fn rules_explain_ark_sep_041_output_matches_implementation() {
+    let out = Command::new(sorark_bin())
+        .args(["rules", "--explain", "ARK-SEP-041"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "rules --explain should exit 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert!(stdout.contains("ARK-SEP-041"), "{stdout}");
+    assert!(stdout.contains("SEP-41"), "{stdout}");
+    // All 10 TokenInterface entrypoints enforced by the checker are listed.
+    for method in [
+        "allowance",
+        "approve",
+        "balance",
+        "transfer",
+        "transfer_from",
+        "burn",
+        "burn_from",
+        "decimals",
+        "name",
+        "symbol",
+    ] {
+        assert!(
+            stdout.contains(method),
+            "explain output must list the `{method}` entrypoint: {stdout}"
+        );
+    }
+    // The warning-level event check and the recommended fix are described.
+    assert!(stdout.contains("#[contractevent]"), "{stdout}");
+    assert!(stdout.contains("TokenInterface"), "{stdout}");
+    // Examples come from the catalog: a mistyped `balance` and a conformant one.
+    assert!(stdout.contains("Vulnerable Example:"), "{stdout}");
+    assert!(stdout.contains("Remediated Example:"), "{stdout}");
+    assert!(stdout.contains("-> u64"), "{stdout}");
+    assert!(stdout.contains("-> i128"), "{stdout}");
+}
+
+#[test]
+fn cli_lint_sep41_sarif_reports_rule_id_level_message_and_location() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("lib.rs"),
+        r#"
+use soroban_sdk::{contract, contractimpl, Address, Env};
+#[contract]
+pub struct Token;
+#[contractimpl]
+impl Token {
+    pub fn balance(env: Env, id: Address) -> u64 {
+        0
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(sorark_bin())
+        .args([
+            "lint",
+            tmp.path().to_str().unwrap(),
+            "--sep41",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sarif: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(sarif["version"], "2.1.0");
+
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let sep41: Vec<_> = results
+        .iter()
+        .filter(|r| r["ruleId"] == "ARK-SEP-041")
+        .collect();
+    // `balance` is mistyped and the other 9 entrypoints are missing (errors);
+    // the transfer, approve and burn events are missing (warnings).
+    let errors: Vec<_> = sep41.iter().filter(|r| r["level"] == "error").collect();
+    let warnings: Vec<_> = sep41.iter().filter(|r| r["level"] == "warning").collect();
+    assert_eq!(errors.len(), 10, "results: {sep41:?}");
+    assert_eq!(warnings.len(), 3, "results: {sep41:?}");
+    assert!(sep41.iter().all(|r| r["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Remediation:")));
+
+    // Mistyped entrypoint: message names the mismatch and the location points at the source file.
+    let mismatch = errors
+        .iter()
+        .find(|r| {
+            r["message"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("does not match the SEP-41 specification")
+        })
+        .unwrap_or_else(|| panic!("no mismatch result in {errors:?}"));
+    let loc = &mismatch["locations"][0]["physicalLocation"];
+    assert!(loc["artifactLocation"]["uri"]
+        .as_str()
+        .unwrap()
+        .ends_with("lib.rs"));
+    assert!(loc["region"]["startLine"].as_u64().unwrap() >= 1);
+    assert!(loc["region"]["startColumn"].as_u64().unwrap() >= 1);
+
+    // Missing entrypoint and missing event messages.
+    assert!(errors.iter().any(|r| r["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("missing required Stellar SEP-41 token entrypoint `transfer(")));
+    assert!(warnings.iter().any(|r| r["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("required SEP-41 `transfer` event")));
+
+    // The driver advertises the rule with its default level.
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap();
+    let descriptor = rules.iter().find(|r| r["id"] == "ARK-SEP-041").unwrap();
+    assert_eq!(descriptor["defaultConfiguration"]["level"], "error");
+}
+
