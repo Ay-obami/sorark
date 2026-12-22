@@ -98,13 +98,32 @@ fn record_imports(
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        metrics.import_count += 1;
-        let label = match &import {
-            wasmparser::Imports::Single(_, imp) => format!("{}::{}", imp.module, imp.name),
-            wasmparser::Imports::Compact1 { module, .. } => format!("{}::?", module),
-            wasmparser::Imports::Compact2 { module, .. } => format!("{}::?", module),
+        let mut record = |module: &str, name: &str, ty: wasmparser::TypeRef| {
+            metrics.import_count += 1;
+            metrics.host_import_names.push(format!("{module}::{name}"));
+            if let wasmparser::TypeRef::Memory(memory) = ty {
+                record_memory_type(metrics, memory);
+            }
         };
-        metrics.host_import_names.push(label);
+        match import {
+            wasmparser::Imports::Single(_, item) => record(item.module, item.name, item.ty),
+            wasmparser::Imports::Compact1 { module, items } => {
+                for item in items {
+                    let item = item.map_err(|err| WasmEngineError::WasmParse {
+                        path: path_label.to_string(), message: err.to_string(),
+                    })?;
+                    record(module, item.name, item.ty);
+                }
+            }
+            wasmparser::Imports::Compact2 { module, ty, names } => {
+                for name in names {
+                    let name = name.map_err(|err| WasmEngineError::WasmParse {
+                        path: path_label.to_string(), message: err.to_string(),
+                    })?;
+                    record(module, name, ty);
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -139,10 +158,19 @@ fn record_memory(
             path: path_label.to_string(),
             message: err.to_string(),
         })?;
-        metrics.initial_memory_pages = Some(mem.initial);
-        metrics.max_memory_pages = mem.maximum;
+        record_memory_type(metrics, mem);
     }
     Ok(())
+}
+
+// Report the largest initial memory declaration, regardless of whether it is
+// imported or defined. Preserve its corresponding maximum rather than allowing
+// a later smaller memory to hide an earlier declaration.
+fn record_memory_type(metrics: &mut WasmMetrics, memory: wasmparser::MemoryType) {
+    if metrics.initial_memory_pages.is_none_or(|current| memory.initial > current) {
+        metrics.initial_memory_pages = Some(memory.initial);
+        metrics.max_memory_pages = memory.maximum;
+    }
 }
 
 /// Scans a WebAssembly function body for IEEE-754 floating-point (`f32`/`f64`) operators.

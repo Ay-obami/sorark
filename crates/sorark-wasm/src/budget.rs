@@ -95,9 +95,9 @@ fn check_wasm_memory_and_exports(
             .confidence(Confidence::High)
             .message(format!(
                 "WASM binary `{path_label}` requests {pages} initial linear memory pages ({} KiB), exceeding the configured threshold of {} pages ({} KiB).",
-                pages * 64,
+                u128::from(pages) * 64,
                 config.wasm_max_initial_memory_pages,
-                config.wasm_max_initial_memory_pages * 64
+                u128::from(config.wasm_max_initial_memory_pages) * 64
             ))
             .help(
                 "Avoid large static buffers in `#![no_std]` Soroban contracts; allocate dynamic collections via Soroban host types (`Vec`, `Map`, `Bytes`).",
